@@ -186,11 +186,16 @@ def test_dynamic_feed_without_prices_is_flagged(tmp_path: Path, caplog) -> None:
     assert dynamic["status"] == "no_prices"
     assert dynamic["point_status"] == 3
     assert dynamic["points_with_price"] == 0
+    # Die Diagnose nennt, was der Feed stattdessen enthält – nur Feldnamen, keine Werte.
+    assert dynamic["status_fields"] == ["reference", "status"]
+    assert dynamic["rate_updates"] == 0
+    assert dynamic["rate_updates_without_price"] == 0
     assert diag["summary"]["dynamic"] == {"no_prices": ["tesla"]}
-    assert any(
-        "tesla: dynamischer Feed liefert 3 Status, aber keine Preise" in r.getMessage()
-        for r in caplog.records
+    expected = (
+        "tesla: dynamischer Feed liefert 3 Status, aber keine Preise "
+        "(Preisaktualisierungen ohne Preis: 0; Felder je Status: reference, status)"
     )
+    assert any(expected in r.getMessage() for r in caplog.records)
 
 
 def test_dynamic_offer_without_subscription_is_flagged(tmp_path: Path, caplog) -> None:

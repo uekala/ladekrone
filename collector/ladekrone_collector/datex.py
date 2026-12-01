@@ -23,6 +23,7 @@ from .regions import state_at, state_from_code
 
 PUBLICATION_KEY = "aegiEnergyInfrastructureTablePublication"
 STATUS_KEY = "aegiEnergyInfrastructureStatusPublication"
+STATUS_FIELD_LIMIT = 40  # so viele Feldnamen einer Statusmeldung nennt die Diagnose höchstens
 ADHOC_POLICY = {"value": "adHoc"}
 
 DAYS = {
@@ -843,19 +844,37 @@ def diagnose(document: Any) -> dict[str, Any]:
 
 
 def diagnose_status(document: Any, updates: RateUpdates, rate_ids: set[str]) -> dict[str, Any]:
-    """Kennzahlen zu einer dynamischen Publikation."""
-    points = sum(1 for item in _iter_dicts(document) if "aegiElectricChargingPointStatus" in item)
+    """Kennzahlen zu einer dynamischen Publikation.
+
+    ``status_fields`` nennt die Feldnamen der Statusmeldungen (nur Struktur, keine Werte),
+    ``rate_updates_without_price`` zählt Preisaktualisierungen, die keinen Preis tragen.
+    Beides zeigt bei einem Feed ohne Preise, was er stattdessen enthält.
+    """
+    points = rate_updates = unpriced = 0
+    fields: set[str] = set()
     sample = None
     for item in _iter_dicts(document):
+        if "aegiElectricChargingPointStatus" in item:
+            points += 1
+            status = item["aegiElectricChargingPointStatus"]
+            if isinstance(status, dict):
+                fields.update(str(name) for name in status)
         if "energyRateUpdate" in item:
-            sample = item
-            break
+            if sample is None:
+                sample = item
+            for raw in _as_list(item.get("energyRateUpdate")):
+                rate_updates += 1
+                if not isinstance(raw, dict) or not _as_list(raw.get("energyPrice")):
+                    unpriced += 1
     refs = {e["ref"] for entries in updates.by_point.values() for e in entries if e["ref"]}
     return {
         "point_status": points,
         "points_with_price": len(updates.by_point),
         "rate_refs": len(refs),
         "rate_refs_known": len(refs & rate_ids),
+        "rate_updates": rate_updates,
+        "rate_updates_without_price": unpriced,
+        "status_fields": sorted(fields)[:STATUS_FIELD_LIMIT],
         "status_sample": _compact(sample) if sample is not None else None,
     }
 
