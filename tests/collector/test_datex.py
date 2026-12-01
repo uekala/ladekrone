@@ -228,3 +228,22 @@ def test_dynamic_update_replaces_known_rate() -> None:
     records = [rec for rec, _ in parse_document(document, "x", updates)]
     values = {c["v"] for rec in records for r in rec.get("r", []) for c in r["p"]}
     assert 0.11 in values
+
+
+def test_diagnosis_shows_what_a_feed_without_prices_contains() -> None:
+    """Aktualisierung mit Tarifverweis, aber ohne Preis: zählt mit, liefert keinen Preis."""
+    from ladekrone_collector.datex import _iter_dicts, diagnose_status, parse_status
+
+    document = _status_doc("P1", "T1", 0.55)
+    for item in _iter_dicts(document):
+        for update in item.get("energyRateUpdate", []):
+            del update["energyPrice"]
+    updates = parse_status(document)
+    assert not updates
+
+    diagnosis = diagnose_status(document, updates, {"T1"})
+    assert diagnosis["point_status"] == 1
+    assert diagnosis["points_with_price"] == 0
+    assert diagnosis["rate_updates"] == 1
+    assert diagnosis["rate_updates_without_price"] == 1
+    assert diagnosis["status_fields"] == ["energyRateUpdate", "reference"]

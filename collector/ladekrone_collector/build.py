@@ -340,9 +340,12 @@ def run(args: argparse.Namespace) -> int:
                 dynamic["status"] = _dynamic_status(dynamic)
                 if dynamic["status"] == "no_prices":
                     _LOGGER.warning(
-                        "%s: dynamischer Feed liefert %d Status, aber keine Preise",
+                        "%s: dynamischer Feed liefert %d Status, aber keine Preise "
+                        "(Preisaktualisierungen ohne Preis: %d; Felder je Status: %s)",
                         key,
                         dynamic.get("point_status", 0),
+                        dynamic.get("rate_updates_without_price", 0),
+                        ", ".join(dynamic.get("status_fields") or []) or "–",
                     )
             elif _has_dynamic_offer(source) and f"{key}_dyn" not in local_inputs:
                 dynamic = {"status": "no_subscription", "offer": source["dynamic"].get("offer")}
