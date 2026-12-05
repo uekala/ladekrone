@@ -8,6 +8,10 @@ Antworten: 200 Daten, 204 Puffer leer, 304 nichts Neueres.
 Die Mobilithek liefert Pakete in Eingangsreihenfolge. Deshalb wird so lange
 mit dem jeweils letzten ``Last-Modified`` nachgefragt, bis nichts Neueres
 mehr kommt; das zuletzt erhaltene Paket ist der aktuelle Stand.
+
+Dynamische Feeds können mehr Pakete bereithalten, als ein Lauf in vertretbarer
+Zeit abholt. Dafür gibt es neben der Höchstzahl an Runden ein Zeitbudget; der
+nächste Lauf liest ab dem zuletzt erhaltenen Paket weiter.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ class FetchResult:
     body: bytes
     last_modified: str | None
     from_cache: bool
+    packages: int = 0  # in diesem Lauf abgeholte Pakete
+    caught_up: bool = True  # False: Rundenzahl oder Zeitbudget erschöpft, Neueres wartet
 
 
 def build_ssl_context(cert_file: str, key_file: str) -> ssl.SSLContext:
@@ -87,8 +93,13 @@ def fetch_subscription(
     cache_dir: Path,
     base_url: str = BASE_URL,
     max_rounds: int = MAX_ROUNDS,
+    max_seconds: float | None = None,
 ) -> FetchResult:
-    """Holt den neuesten Stand eines Abos; nutzt den Cache, wenn nichts Neues kommt."""
+    """Holt den neuesten Stand eines Abos; nutzt den Cache, wenn nichts Neues kommt.
+
+    ``max_seconds`` begrenzt die Zeit für das Nachholen; nach Ablauf gilt das
+    zuletzt erhaltene Paket, und der nächste Abruf macht dort weiter.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
     body_file = cache_dir / f"{key}.bin"
     meta_file = cache_dir / f"{key}.json"
@@ -102,20 +113,35 @@ def fetch_subscription(
     url = f"{base_url}?subscriptionID={subscription_id}"
     latest: bytes | None = None
     last_modified = cached_lm
+    packages = 0
+    caught_up = False
+    started = time.monotonic()
     for _ in range(max_rounds):
         status, body, lm = _request(url, context, last_modified)
         if status in (204, 304) or not body:
+            caught_up = True
             break
         latest = body
+        packages += 1
         if not lm or lm == last_modified:
             last_modified = lm or last_modified
+            caught_up = True
             break
         last_modified = lm
+        if max_seconds is not None and time.monotonic() - started >= max_seconds:
+            break
 
+    if not caught_up:
+        _LOGGER.info(
+            "%s: %d Pakete in %d s abgeholt, Neueres wartet noch – der nächste Lauf liest weiter",
+            key,
+            packages,
+            round(time.monotonic() - started),
+        )
     if latest is not None:
         body_file.write_bytes(latest)
         meta_file.write_text(json.dumps({"last_modified": last_modified}))
-        return FetchResult(latest, last_modified, from_cache=False)
+        return FetchResult(latest, last_modified, False, packages, caught_up)
     if body_file.exists():
         _LOGGER.info("%s: nichts Neues, nutze zwischengespeicherten Stand", key)
         return FetchResult(body_file.read_bytes(), cached_lm, from_cache=True)

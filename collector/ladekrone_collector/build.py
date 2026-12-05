@@ -25,7 +25,7 @@ from .datex import (
 )
 from .history import load_state, save_state
 from .history import update as update_history
-from .mobilithek import FetchError, build_ssl_context, fetch_subscription
+from .mobilithek import FetchError, FetchResult, build_ssl_context, fetch_subscription
 from .operators import build_operator_names, resolve_operator_ids
 from .places import build_places
 from .site import copy_assets, copy_webapp, render_index
@@ -34,6 +34,9 @@ TILE_DEG = 0.25
 FORMAT_VERSION = 1
 OPEN_LICENSES = {"CC0-1.0", "CC-BY-4.0", "DL-DE-ZERO-2.0", "DL-DE-BY-2.0"}
 DYNAMIC_ROUNDS = 300
+# Zeitbudget je dynamischem Feed. Ein Feed mit Einzelmeldungen (Tesla) hält oft
+# Hunderte Pakete bereit; ohne Budget dauerte allein dessen Nachholen 10 bis 20 Minuten.
+DYNAMIC_SECONDS = 180
 
 _LOGGER = logging.getLogger("ladekrone")
 
@@ -170,18 +173,22 @@ def _fetch_updates(
     context: Any,
     cache: Path,
     local_inputs: dict[str, str],
-) -> tuple[RateUpdates | None, Any]:
+) -> tuple[RateUpdates | None, Any, FetchResult | None]:
     """Holt die dynamischen Preise eines Betreibers, falls abonniert."""
     key = f"{source['key']}_dyn"
+    fetched: FetchResult | None = None
     if key in local_inputs:
         raw = Path(local_inputs[key]).read_bytes()
     else:
         sub = subscription_id(source, subscriptions, dynamic=True)
         if not sub or context is None:
-            return None, None
-        raw = fetch_subscription(key, sub, context, cache, max_rounds=DYNAMIC_ROUNDS).body
+            return None, None, None
+        fetched = fetch_subscription(
+            key, sub, context, cache, max_rounds=DYNAMIC_ROUNDS, max_seconds=DYNAMIC_SECONDS
+        )
+        raw = fetched.body
     document = load_document(raw)
-    return parse_status(document), document
+    return parse_status(document), document, fetched
 
 
 def _has_dynamic_offer(source: dict) -> bool:
@@ -332,11 +339,15 @@ def run(args: argparse.Namespace) -> int:
         dynamic: dict[str, Any] | None = None
         updates: RateUpdates | None = None
         try:
-            updates, status_doc = _fetch_updates(
+            updates, status_doc, fetched = _fetch_updates(
                 source, subscriptions, context, Path(args.cache), local_inputs
             )
             if updates is not None:
                 dynamic = diagnose_status(status_doc, updates, rate_ids(document))
+                if fetched is not None:
+                    # Wie viele Pakete dieser Lauf abholte und ob er beim neuesten ankam
+                    dynamic["packages"] = fetched.packages
+                    dynamic["caught_up"] = fetched.caught_up
                 dynamic["status"] = _dynamic_status(dynamic)
                 if dynamic["status"] == "no_prices":
                     _LOGGER.warning(

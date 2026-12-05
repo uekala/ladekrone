@@ -182,3 +182,38 @@ def test_client_certificate_is_required(server, pki, tmp_path: Path, monkeypatch
     context.load_verify_locations(pki["ca"])
     with pytest.raises(FetchError):
         fetch_subscription("tesla", "123", context, tmp_path, base_url=url)
+
+
+def test_time_budget_stops_early_and_next_run_continues(server, pki, tmp_path: Path) -> None:
+    url, requests = server
+    context = _client_context(pki)
+
+    # Budget sofort erschöpft: das erste Paket gilt, Neueres wartet.
+    first = fetch_subscription("tesla_dyn", "9", context, tmp_path, base_url=url, max_seconds=0)
+    assert first.body == b'{"paket": 1}'
+    assert first.packages == 1
+    assert not first.caught_up
+    assert len(requests) == 1
+
+    # Der nächste Lauf macht beim zuletzt erhaltenen Paket weiter.
+    requests.clear()
+    second = fetch_subscription("tesla_dyn", "9", context, tmp_path, base_url=url)
+    assert second.body == b'{"paket": 3}'
+    assert second.packages == 2
+    assert second.caught_up
+    assert len(requests) == 3  # Paket 2, Paket 3, 304
+
+
+def test_round_limit_is_reported_as_not_caught_up(server, pki, tmp_path: Path) -> None:
+    url, _ = server
+    context = _client_context(pki)
+
+    result = fetch_subscription("tesla_dyn", "9", context, tmp_path, base_url=url, max_rounds=2)
+    assert result.body == b'{"paket": 2}'
+    assert result.packages == 2
+    assert not result.caught_up
+
+    later = fetch_subscription("tesla_dyn", "9", context, tmp_path, base_url=url, max_rounds=2)
+    assert later.body == b'{"paket": 3}'
+    assert later.packages == 1
+    assert later.caught_up

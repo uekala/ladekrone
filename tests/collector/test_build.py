@@ -198,6 +198,47 @@ def test_dynamic_feed_without_prices_is_flagged(tmp_path: Path, caplog) -> None:
     assert any(expected in r.getMessage() for r in caplog.records)
 
 
+def test_dynamic_feed_uses_time_budget_and_reports_backlog(tmp_path: Path, monkeypatch) -> None:
+    from ladekrone_collector import build
+    from ladekrone_collector.mobilithek import FetchResult
+
+    status = _status_without_prices(tmp_path, 1).read_bytes()
+    calls: list[dict] = []
+
+    def fake_fetch(key, sub, context, cache, **kwargs):
+        calls.append({"key": key, "sub": sub, **kwargs})
+        return FetchResult(status, "Sat, 05 Dec 2026 04:00:00 GMT", False, 80, False)
+
+    monkeypatch.setattr(build, "build_ssl_context", lambda cert, key: object())
+    monkeypatch.setattr(build, "fetch_subscription", fake_fetch)
+    sources = [
+        {
+            "key": "tesla",
+            "name": "Tesla",
+            "license": "CC0-1.0",
+            "offer": "1",
+            "dynamic": {"offer": "9", "subscription": "99"},
+        }
+    ]
+    args = _args(tmp_path, sources, [f"tesla={FIXTURE}"])
+    args.cert, args.key = "client.crt", "client.key"
+    assert run(args) == 0
+
+    assert calls == [
+        {
+            "key": "tesla_dyn",
+            "sub": "99",
+            "max_rounds": build.DYNAMIC_ROUNDS,
+            "max_seconds": build.DYNAMIC_SECONDS,
+        }
+    ]
+    diag = json.loads((tmp_path / "public" / "v1" / "diag.json").read_text(encoding="utf-8"))
+    dynamic = diag["sources"]["tesla"]["dynamic"]
+    assert dynamic["packages"] == 80
+    assert dynamic["caught_up"] is False
+    assert dynamic["status"] == "no_prices"
+
+
 def test_dynamic_offer_without_subscription_is_flagged(tmp_path: Path, caplog) -> None:
     caplog.set_level("INFO", logger="ladekrone")
     sources = [
