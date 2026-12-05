@@ -1,5 +1,8 @@
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+from custom_components.ladekrone.const import PRICE_STALE_AFTER
 from custom_components.ladekrone.pricing import Offer, Price
 from custom_components.ladekrone.sensor import _offer_dict
 
@@ -47,3 +50,14 @@ def test_missing_timestamp_is_unknown():
     data = _offer_dict(make_offer(None))
     assert data["price_freshness"] == "unknown"
     assert "price_age_hours" not in data
+
+
+def test_web_app_uses_same_stale_limit():
+    # Sensor, Karte und Web-App sollen denselben Preis als veraltet zeigen.
+    app = Path(__file__).parent.parent / "collector/ladekrone_collector/webapp/app.js"
+    match = re.search(r"const PRICE_STALE_MS = ([\d\s*]+);", app.read_text(encoding="utf-8"))
+    assert match, "PRICE_STALE_MS fehlt in app.js"
+    milliseconds = 1
+    for factor in match.group(1).split("*"):
+        milliseconds *= int(factor)
+    assert milliseconds == PRICE_STALE_AFTER.total_seconds() * 1000
