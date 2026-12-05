@@ -54,14 +54,17 @@ Home Assistant: Preise alle 5 Minuten neu bewertet (Zeitfenster!)
 
 Deine Position verlässt Home Assistant nicht – abgerufen werden nur ganze Kacheln. Folgt die Suche einer Entität, werden beim Ortswechsel nur die fehlenden Kacheln nachgeladen.
 
-## Installation über HACS
+## Installation über den Marketplace
 
-1. HACS → Integrationen → ⋮ → **Benutzerdefinierte Repositories**
-2. `https://github.com/uekala/ladekrone` als Kategorie **Integration** hinzufügen
-3. **Ladekrone** installieren und Home Assistant neu starten
-4. Einstellungen → Geräte & Dienste → **Integration hinzufügen** → Ladekrone
+Seit Home Assistant 2026.11 ist HACS als **Marketplace** eingebaut. Ladekrone steht dort nicht im Katalog, sondern kommt als eigenes Repository per Link dazu:
 
-**Umstieg von Ladekönig:** Bis Version 0.2 hieß das Projekt Ladekönig. Alte Integration in HACS entfernen, dieses Repository hinzufügen, Ladekrone installieren und die Suchgebiete neu anlegen.
+1. Einstellungen → **Marketplace** → Repository per Link hinzufügen: `https://github.com/uekala/ladekrone` (Kategorie **Integration**, falls gefragt)
+2. **Ladekrone** installieren und Home Assistant neu starten
+3. Einstellungen → Geräte & Dienste → **Integration hinzufügen** → Ladekrone
+
+**Ältere Home Assistant mit HACS:** HACS → Integrationen → ⋮ → **Benutzerdefinierte Repositories**, `https://github.com/uekala/ladekrone` als Kategorie **Integration** hinzufügen, weiter mit Schritt 2. Wer Ladekrone schon über HACS installiert hat, muss nichts tun: Der Marketplace übernimmt es samt Updates.
+
+**Umstieg von Ladekönig:** Bis Version 0.2 hieß das Projekt Ladekönig. Alte Integration im Marketplace bzw. in HACS entfernen, dieses Repository hinzufügen, Ladekrone installieren und die Suchgebiete neu anlegen.
 
 ## Einrichtung
 

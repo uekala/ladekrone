@@ -326,11 +326,12 @@ Stationen zusammen. Der Balken zeigt, welcher Anteil der Stationen einen Preis m
 
 <section id="loslegen" aria-labelledby="loslegen-title">
 <h2 id="loslegen-title">In Home Assistant nutzen</h2>
-<p class="intro">Du brauchst Home Assistant mit HACS. Einen eigenen Zugang zur Mobilithek
-brauchst du nicht. Ohne Home Assistant nimmst du einfach die <a href="app/">Web-App</a>.</p>
+<p class="intro">Du brauchst Home Assistant mit dem Marketplace (bis Version 2026.10: HACS).
+Einen eigenen Zugang zur Mobilithek brauchst du nicht. Ohne Home Assistant nimmst du einfach
+die <a href="app/">Web-App</a>.</p>
 <ol class="steps">
-<li>In HACS unter <em>Benutzerdefinierte Repositories</em> die Adresse
-<code>github.com/uekala/ladekrone</code> als Integration hinzufügen.</li>
+<li>Im Marketplace die Adresse <code>github.com/uekala/ladekrone</code> als eigenes Repository
+hinzufügen, als Integration (in HACS: <em>Benutzerdefinierte Repositories</em>).</li>
 <li><strong>Ladekrone</strong> installieren und Home Assistant neu starten.</li>
 <li>Unter <em>Geräte &amp; Dienste</em> Ladekrone hinzufügen und dein Suchgebiet
 auf der Karte wählen. Mehrere Gebiete sind möglich.</li>
