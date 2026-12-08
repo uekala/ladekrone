@@ -61,40 +61,52 @@
       </div>
     </div>
     <div class="filters" id="filters" aria-label="Filter" data-t="filters" hidden>
-      <select id="f-power" aria-label="Mindestleistung">
-        <option value="0">Alle Leistungen</option>
-        <option value="22">ab 22 kW</option>
-        <option value="50">ab 50 kW</option>
-        <option value="150">ab 150 kW</option>
-      </select>
-      <select id="f-radius" aria-label="Umkreis">
-        <option value="5">Umkreis 5 km</option>
-        <option value="10">Umkreis 10 km</option>
-        <option value="25">Umkreis 25 km</option>
-        <option value="50">Umkreis 50 km</option>
-      </select>
-      <select id="f-operator" aria-label="Ladenetz">
-        <option value="">Alle Ladenetze</option>
-      </select>
-      <select id="f-connector" aria-label="Stecker">
-        <option value="any">Alle Stecker</option>
-        <option value="ccs">CCS</option>
-        <option value="type2">Typ 2</option>
-        <option value="chademo">CHAdeMO</option>
-      </select>
-      <select id="f-tariff" aria-label="Preis">
-        <option value="adhoc">Ad-hoc-Preis</option>
-        <option value="contract">Vertragstarif, wenn veröffentlicht</option>
-        <option value="subscription">Abo, wenn veröffentlicht</option>
-      </select>
-      <select id="f-charge" aria-label="Rangfolge">
-        <option value="0">Nach kWh-Preis</option>
-        <option value="20">Kosten für 20 kWh</option>
-        <option value="40">Kosten für 40 kWh</option>
-        <option value="60">Kosten für 60 kWh</option>
-        <option value="80">Kosten für 80 kWh</option>
-        <option value="near">Nach Entfernung</option>
-      </select>
+      <label class="filter"><span data-t="l-power">Leistung</span>
+        <select id="f-power" aria-label="Mindestleistung">
+          <option value="0">Alle Leistungen</option>
+          <option value="22">ab 22 kW</option>
+          <option value="50">ab 50 kW</option>
+          <option value="150">ab 150 kW</option>
+        </select>
+      </label>
+      <label class="filter"><span data-t="l-radius">Umkreis</span>
+        <select id="f-radius" aria-label="Umkreis">
+          <option value="5">Umkreis 5 km</option>
+          <option value="10">Umkreis 10 km</option>
+          <option value="25">Umkreis 25 km</option>
+          <option value="50">Umkreis 50 km</option>
+        </select>
+      </label>
+      <label class="filter"><span data-t="l-operator">Ladenetz</span>
+        <select id="f-operator" aria-label="Ladenetz">
+          <option value="">Alle Ladenetze</option>
+        </select>
+      </label>
+      <label class="filter"><span data-t="l-connector">Stecker</span>
+        <select id="f-connector" aria-label="Stecker">
+          <option value="any">Alle Stecker</option>
+          <option value="ccs">CCS</option>
+          <option value="type2">Typ 2</option>
+          <option value="chademo">CHAdeMO</option>
+        </select>
+      </label>
+      <label class="filter"><span data-t="l-tariff">Preis</span>
+        <select id="f-tariff" aria-label="Preis">
+          <option value="adhoc">Ad-hoc-Preis</option>
+          <option value="contract">Vertragstarif, wenn veröffentlicht</option>
+          <option value="subscription">Abo, wenn veröffentlicht</option>
+        </select>
+      </label>
+      <label class="filter"><span data-t="l-charge">Rangfolge</span>
+        <select id="f-charge" aria-label="Rangfolge">
+          <option value="0">Nach kWh-Preis</option>
+          <option value="20">Kosten für 20 kWh</option>
+          <option value="40">Kosten für 40 kWh</option>
+          <option value="60">Kosten für 60 kWh</option>
+          <option value="80">Kosten für 80 kWh</option>
+          <option value="near">Nach Entfernung</option>
+        </select>
+      </label>
     </div>
     <div class="map" id="map" hidden></div>
     <p class="note" id="map-note" role="status" hidden></p>

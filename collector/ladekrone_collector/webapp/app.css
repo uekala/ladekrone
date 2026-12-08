@@ -66,7 +66,9 @@ h1{font:750 clamp(2rem,8.5vw,2.9rem)/1.05 "Bricolage",sans-serif;letter-spacing:
 
 .has-place .start{display:none}
 .place{font:700 1.45rem/1.2 "Bricolage",sans-serif;letter-spacing:-.015em;margin:1.4rem 0 .7rem}
-.filters{display:flex;flex-wrap:wrap;gap:.5rem;padding:0 0 .6rem}
+.filters{display:flex;flex-wrap:wrap;gap:.6rem .5rem;padding:0 0 .6rem}
+/* Sichtbare Beschriftung über jedem Auswahlfeld, nicht nur für die Sprachausgabe. */
+.filters .filter{display:flex;flex-direction:column;gap:.2rem;max-width:100%;font-size:.85rem;font-weight:700;color:var(--muted)}
 .filters select{appearance:none;-webkit-appearance:none;flex:0 1 auto;max-width:100%;min-height:2.6rem;
   padding:.45rem 2.1rem .45rem .95rem;border-radius:999px;border:1.5px solid var(--line);
   background:var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%238C7BA6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right .85rem center/.7rem;
