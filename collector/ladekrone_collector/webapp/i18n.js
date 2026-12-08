@@ -192,6 +192,12 @@ export const TEXT = {
         share: "Share",
         "map-toggle": "Map",
         "filters-toggle": "Filters",
+        "l-power": "Power",
+        "l-radius": "Radius",
+        "l-operator": "Network",
+        "l-connector": "Connector",
+        "l-tariff": "Price",
+        "l-charge": "Ranking",
         "favorites-title": "Saved places",
         install: "Install as app",
         disclaimer:
