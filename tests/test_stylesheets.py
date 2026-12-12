@@ -63,3 +63,34 @@ def test_focus_ring_is_visible_in_light_and_dark(css: str) -> None:
     assert "var(--focus)" in css
     for ring, background in zip(focus, paper, strict=True):
         assert _contrast(ring, background) >= 3
+
+
+DARK_MARKERS = {"web-app": "@media (prefers-color-scheme:dark)", "karte": ":host([dark])"}
+TEXT_PAIRS = [
+    ("ink", "paper"),
+    ("ink", "wash"),
+    ("muted", "paper"),
+    ("muted", "wash"),
+    ("link", "paper"),
+    ("link", "wash"),
+    ("later-ink", "later"),
+    ("danger", "paper"),
+    ("danger", "wash"),
+]
+
+
+@pytest.mark.parametrize("name", STYLES.keys())
+def test_text_contrast_in_light_and_dark(name: str) -> None:
+    # WCAG AA verlangt für normalen Text 4,5:1, im hellen wie im dunklen Design.
+    head, marker, tail = STYLES[name].partition(DARK_MARKERS[name])
+    assert marker, "dunkles Design nicht gefunden"
+    pattern = r"--([a-z-]+):(#[0-9A-Fa-f]{6})"
+    light = dict(re.findall(pattern, head))
+    dark = {**light, **dict(re.findall(pattern, tail.split("}", 1)[0]))}
+    checked = 0
+    for colors in (light, dark):
+        for text, background in TEXT_PAIRS:
+            if text in colors and background in colors:
+                checked += 1
+                assert _contrast(colors[text], colors[background]) >= 4.5, (name, text, background)
+    assert checked >= 14
