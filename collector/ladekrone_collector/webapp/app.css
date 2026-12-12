@@ -64,7 +64,9 @@ h1{font:750 clamp(2rem,8.5vw,2.9rem)/1.05 "Bricolage",sans-serif;letter-spacing:
 .note.error{color:var(--danger)}
 .note-retry{margin-left:.4rem;padding:.35rem .8rem;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer;min-height:44px}
 
-.has-place .start{display:none}
+/* Mit gewähltem Ort bleibt die Hauptüberschrift nur für die Sprachausgabe stehen. */
+.has-place .start{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.has-place .lead{display:none}
 .place{font:700 1.45rem/1.2 "Bricolage",sans-serif;letter-spacing:-.015em;margin:1.4rem 0 .7rem}
 .filters{display:flex;flex-wrap:wrap;gap:.6rem .5rem;padding:0 0 .6rem}
 /* Sichtbare Beschriftung über jedem Auswahlfeld, nicht nur für die Sprachausgabe. */

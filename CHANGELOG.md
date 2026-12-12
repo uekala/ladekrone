@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Web-App: **Hauptüberschrift auch mit gewähltem Ort.** Sobald ein Ort gewählt war, blendete die Web-App die Überschrift der Startseite komplett aus; Bildschirmleser fanden dann keine Hauptüberschrift mehr. Sie bleibt jetzt für die Sprachausgabe erhalten, am Bild ändert sich nichts.
+
 ## 0.9.4
 
 - **Neuer Datenstand auch nach einem gestörten Abruf.** Scheiterte beim stündlichen Abruf eine einzelne Kachel, merkte sich Ladekrone trotzdem die Kennungen (ETags) der schon geladenen Dateien. Beim nächsten Versuch hieß es dann „unverändert“, und Sensoren und Karte zeigten bis zum nächsten Datenlauf den alten Stand. Jetzt übernimmt Ladekrone Inhalte und Kennungen nur gemeinsam.

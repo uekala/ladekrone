@@ -32,6 +32,15 @@ def test_braces_are_balanced(css: str) -> None:
     assert css.count("{") == css.count("}")
 
 
+def test_main_heading_stays_for_screen_readers_with_place() -> None:
+    # Mit gewähltem Ort darf die h1 der Startsektion nicht per display:none verschwinden,
+    # sonst hat die Seite keine Hauptüberschrift mehr.
+    css = STYLES["web-app"]
+    rule = re.search(r"\.has-place \.start\s*\{([^}]*)\}", css)
+    assert rule, "Regel für .has-place .start fehlt"
+    assert "display:none" not in rule.group(1).replace(" ", "")
+
+
 def _luminance(color: str) -> float:
     channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
     red, green, blue = (
