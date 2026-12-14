@@ -150,6 +150,8 @@ def server(pki: dict[str, str], socket_enabled):
     thread.start()
     yield f"https://127.0.0.1:{httpd.server_address[1]}/subscription", requests
     httpd.shutdown()
+    httpd.server_close()
+    thread.join(timeout=5)
 
 
 def _client_context(pki: dict[str, str]) -> ssl.SSLContext:
