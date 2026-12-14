@@ -208,6 +208,7 @@ def _synthetic() -> list[dict]:
             h=[["2026-09-01", 0.5], ["2026-10-01", 0.6]],
         ),
         *_holiday_stations(),
+        *_tariff_stations(),
     ]
 
 
@@ -286,6 +287,83 @@ def _holiday_stations() -> list[dict]:
     ]
 
 
+CONTRACT = {"pol": "contract", "n": "Vertrag Plus", "p": [{"t": "kwh", "v": 0.39}]}
+SUBSCRIPTION = {
+    "pol": "subscription",
+    "n": "Abo Max",
+    "p": [{"t": "kwh", "v": 0.33}, {"t": "base", "v": 0.4}],
+}
+AT_NIGHT = {"in": [{"t": [["22:00", "06:00"]]}]}
+
+
+def _tariff_stations() -> list[dict]:
+    """Vertrags- und Abo-Tarife neben dem Ad-hoc-Preis."""
+    adhoc = [{"p": [{"t": "kwh", "v": 0.7}]}]
+    return [
+        # beide Zusatztarife; je nach Auswahl gilt der passende
+        _station("tar-both", 0.003, [{**DC, "x": [0, 1]}], adhoc, x=[CONTRACT, SUBSCRIPTION]),
+        # Zusatztarif nur nachts: tagsüber bleibt es beim Ad-hoc-Preis
+        _station(
+            "tar-night",
+            -0.003,
+            [{**DC, "x": [0]}],
+            adhoc,
+            x=[{**CONTRACT, "n": "Nachtvertrag", "w": AT_NIGHT}],
+        ),
+        # Tarif mit Zeitfenster im Preis selbst
+        _station(
+            "tar-window",
+            0.006,
+            [{**DC, "x": [0]}],
+            adhoc,
+            x=[
+                {
+                    "pol": "subscription",
+                    "p": [
+                        {"t": "kwh", "v": 0.45},
+                        {"t": "kwh", "v": 0.29, "w": AT_NIGHT},
+                    ],
+                }
+            ],
+        ),
+        # Der gewählte Tarif fehlt, nur der andere ist veröffentlicht, dazu ein
+        # Verweis ins Leere und eine Gruppe ganz ohne Zusatztarife.
+        _station(
+            "tar-other-only",
+            -0.006,
+            [{**DC, "x": [0, 9]}, {**AC, "kw": 11}],
+            adhoc,
+            x=[SUBSCRIPTION],
+        ),
+        # Der Zusatztarif ist teurer als Ad-hoc und gilt trotzdem, wenn gewählt.
+        _station(
+            "tar-dearer",
+            0.009,
+            [{**DC, "x": [0]}],
+            adhoc,
+            x=[{"pol": "contract", "p": [{"t": "kwh", "v": 0.95}]}],
+        ),
+        # Zusatztarif mit Minuten- und Startgebühr, wichtig für die Ladekosten
+        _station(
+            "tar-fees",
+            -0.009,
+            [{**DC, "kw": 100, "x": [0]}],
+            adhoc,
+            x=[
+                {
+                    "pol": "contract",
+                    "n": "Vertrag Fix",
+                    "p": [
+                        {"t": "kwh", "v": 0.42},
+                        {"t": "min", "v": 0.1, "f": 20},
+                        {"t": "flat", "v": 1.0},
+                    ],
+                }
+            ],
+        ),
+    ]
+
+
 def _python(stations: list[dict], case: dict) -> dict:
     lat, lon, radius = case["lat"], case["lon"], case["radius"]
     raw = case["filters"]
@@ -295,6 +373,7 @@ def _python(stations: list[dict], case: dict) -> dict:
         connector=raw.get("connector", "any"),
         operators=tuple(raw.get("operators", ())),
         charge_kwh=raw.get("chargeKwh", 0),
+        tariff=raw.get("tariff", "adhoc"),
     )
     now = datetime.fromtimestamp(case["now"] / 1000, UTC)
     nearby = stations_in_radius(stations, lat, lon, radius)
@@ -324,6 +403,8 @@ def _python(stations: list[dict], case: dict) -> dict:
                 o.points,
                 o.power_kw,
                 o.connectors,
+                o.price.tariff,
+                o.price.tariff_name,
             ]
             for o in offers
         ],
@@ -358,6 +439,10 @@ FILTERS = [
     {"chargeKwh": 10},
     {"chargeKwh": 40, "minPowerKw": 50},
     {"chargeKwh": 75},
+    {"tariff": "contract"},
+    {"tariff": "subscription"},
+    {"tariff": "contract", "chargeKwh": 20, "minPowerKw": 50},
+    {"tariff": "subscription", "operators": ["tesla", "enbw"]},
 ]
 
 
@@ -386,6 +471,7 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     js_results = json.loads(run.stdout)
     assert len(js_results) == len(cases)
     checked_changes = checked_costs = checked_history = checked_merged = 0
+    checked_contract = checked_subscription = checked_adhoc_fallback = 0
     for case, js in zip(cases, js_results, strict=True):
         py = _python(stations, case)
         assert js["count"] == py["count"], case
@@ -403,8 +489,16 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
             checked_history += js_offer[8] is not None
             checked_merged += js_offer[10] > 1
             checked_changes += js_offer[3] is not None
+            checked_contract += js_offer[14] == "contract"
+            checked_subscription += js_offer[14] == "subscription"
+            checked_adhoc_fallback += (
+                case["filters"].get("tariff", "adhoc") != "adhoc" and js_offer[14] == "adHoc"
+            )
         assert js["outlook"] == py["outlook"], case
     assert checked_changes > 20  # die Zeitfenster wurden wirklich geprüft
     assert checked_costs > 100  # ebenso die Ladekosten
     assert checked_history > 20  # und der Preisverlauf
     assert checked_merged > 20  # und zusammengefasste Standorte
+    assert checked_contract > 20  # Vertragstarife
+    assert checked_subscription > 20  # Abo-Tarife
+    assert checked_adhoc_fallback > 20  # und der Rückfall auf Ad-hoc, wenn der Tarif fehlt
