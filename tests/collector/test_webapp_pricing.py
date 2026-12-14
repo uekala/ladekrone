@@ -209,6 +209,7 @@ def _synthetic() -> list[dict]:
         ),
         *_holiday_stations(),
         *_tariff_stations(),
+        *_broken_time_stations(),
     ]
 
 
@@ -364,6 +365,42 @@ def _tariff_stations() -> list[dict]:
     ]
 
 
+def _broken_time_stations() -> list[dict]:
+    """Unlesbare Uhrzeiten und Zeitpunkte: beide Rechner müssen gleich damit umgehen.
+
+    Ein Zeitfenster mit ungültiger Uhrzeit trifft nie zu, der normale Preis bleibt.
+    """
+    broken_clock = [["25:00", "08:00"], ["ab", "cd"], ["07", "09:61"], ["-1:00", "23:00"]]
+    return [
+        _station(
+            "bad-clock",
+            0.0015,
+            [DC],
+            [
+                {
+                    "p": [
+                        {"t": "kwh", "v": 0.58},
+                        {"t": "kwh", "v": 0.1, "w": {"in": [{"t": broken_clock}]}},
+                    ]
+                }
+            ],
+        ),
+        _station(
+            "bad-instant",
+            -0.0015,
+            [DC],
+            [
+                {
+                    "p": [
+                        {"t": "kwh", "v": 0.61},
+                        {"t": "kwh", "v": 0.2, "w": {"s": "kaputt", "e": "2026-13-45T06:00:00"}},
+                    ]
+                }
+            ],
+        ),
+    ]
+
+
 def _python(stations: list[dict], case: dict) -> dict:
     lat, lon, radius = case["lat"], case["lon"], case["radius"]
     raw = case["filters"]
@@ -472,6 +509,7 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert len(js_results) == len(cases)
     checked_changes = checked_costs = checked_history = checked_merged = 0
     checked_contract = checked_subscription = checked_adhoc_fallback = 0
+    checked_bad_clock = 0
     for case, js in zip(cases, js_results, strict=True):
         py = _python(stations, case)
         assert js["count"] == py["count"], case
@@ -495,6 +533,10 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
                 case["filters"].get("tariff", "adhoc") != "adhoc" and js_offer[14] == "adHoc"
             )
         assert js["outlook"] == py["outlook"], case
+        for offer in py["offers"]:
+            if offer[0] == "bad-clock":
+                assert offer[1] == 0.58, case
+                checked_bad_clock += 1
     assert checked_changes > 20  # die Zeitfenster wurden wirklich geprüft
     assert checked_costs > 100  # ebenso die Ladekosten
     assert checked_history > 20  # und der Preisverlauf
@@ -502,3 +544,4 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert checked_contract > 20  # Vertragstarife
     assert checked_subscription > 20  # Abo-Tarife
     assert checked_adhoc_fallback > 20  # und der Rückfall auf Ad-hoc, wenn der Tarif fehlt
+    assert checked_bad_clock > 5  # und die Station mit unlesbaren Uhrzeiten
