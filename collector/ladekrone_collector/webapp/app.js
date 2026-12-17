@@ -1,4 +1,4 @@
-import { evaluate, localTime, tilesForRadius, distanceKm, offerRank } from "./pricing.js";
+import { evaluate, localTime, tilesForRadius, distanceKm, offerRank, PRICE_STALE_MS } from "./pricing.js";
 import { TEXT, pickLang } from "./i18n.js";
 
 const DATA = "../v1/";
@@ -38,9 +38,6 @@ const dateLong = new Intl.DateTimeFormat(T.locale, {
 const dateShort = new Intl.DateTimeFormat(T.locale, {
   timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric",
 });
-// Betreiber melden einen Tarif meist nur bei einer Änderung neu; wie in der
-// Integration gilt ein Preis erst nach 30 Tagen ohne Meldung als alt.
-const PRICE_STALE_MS = 30 * 24 * 3600 * 1000;
 // Bleibt die App lange offen (installiert im Hintergrund), soll ein neuer Datenstand
 // des Sammlers trotzdem ankommen: meta.json höchstens so lange wiederverwenden.
 const META_MAX_AGE_MS = 15 * 60 * 1000;
