@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- **Veraltete Preise zählen nicht mehr als günstigster.** Hat ein Betreiber einen Preis seit mehr als 30 Tagen nicht neu gemeldet (`price_freshness: stale`), stand er trotzdem ganz oben, wenn er der niedrigste war – etwa ein Preis vom März vor einem aktuellen. Jetzt stehen solche Preise in Sensor, Karte und Web-App hinter allen aktuellen; „Günstigster Preis“ und „Jetzt günstig“ nehmen den günstigsten aktuellen Preis. Nur wenn es im Umkreis keinen aktuellen gibt, zählt ein veralteter. „Später günstiger“ rechnet nur noch mit aktuellen Preisen. Preise ohne Zeitstempel gelten weiter als aktuell.
 - Web-App: **Hauptüberschrift auch mit gewähltem Ort.** Sobald ein Ort gewählt war, blendete die Web-App die Überschrift der Startseite komplett aus; Bildschirmleser fanden dann keine Hauptüberschrift mehr. Sie bleibt jetzt für die Sprachausgabe erhalten, am Bild ändert sich nichts.
 
 ## 0.9.4

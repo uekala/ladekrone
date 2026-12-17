@@ -7,6 +7,9 @@ const EARTH_RADIUS_KM = 6371.0088;
 export const STEP_MS = 15 * 60 * 1000;
 export const HORIZON_STEPS = 96; // 24 Stunden in Viertelstunden
 export const TOP_OFFERS = 5;
+// Wie PRICE_STALE_AFTER: Betreiber melden einen Tarif meist nur bei einer
+// Änderung neu; erst nach 30 Tagen ohne Meldung gilt ein Preis als alt.
+export const PRICE_STALE_MS = 30 * 24 * 3600 * 1000;
 
 const CONNECTOR_ALIASES = { ccs: ["ccs"], type2: ["type2"], chademo: ["chademo"] };
 const WEEKDAYS = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
@@ -463,6 +466,13 @@ export function stationsInRadius(stations, lat, lon, radiusKm) {
   });
 }
 
+/** Wie is_stale: Preis seit über 30 Tagen nicht gemeldet; ohne Zeitstempel nie. */
+export function isStale(price, nowMs) {
+  const updated = parseDt(price.updated);
+  return updated !== null && nowMs - updated > PRICE_STALE_MS;
+}
+
+// Veraltete Preise stehen hinter allen aktuellen.
 export function findOffers(stations, lat, lon, radiusKm, filters, nowMs) {
   const local = localTime(nowMs);
   const offers = [];
@@ -471,7 +481,13 @@ export function findOffers(stations, lat, lon, radiusKm, filters, nowMs) {
     const offer = safe(() => bestOffer(station, lat, lon, filters, local));
     if (offer) offers.push(offer);
   }
-  offers.sort((a, b) => round4(offerRank(a)) - round4(offerRank(b)) || a.distanceKm - b.distanceKm);
+  const stale = new Map(offers.map((o) => [o, isStale(o.price, nowMs)]));
+  offers.sort(
+    (a, b) =>
+      stale.get(a) - stale.get(b) ||
+      round4(offerRank(a)) - round4(offerRank(b)) ||
+      a.distanceKm - b.distanceKm,
+  );
   return offers;
 }
 
@@ -567,7 +583,8 @@ export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals)
   for (const local of locals) {
     for (const station of dependent) {
       const offer = safe(() => bestOffer(station, lat, lon, filters, local));
-      if (offer && (best === null || offerRank(offer) < offerRank(best) - 1e-9)) {
+      if (!offer || isStale(offer.price, nowMs)) continue;
+      if (best === null || offerRank(offer) < offerRank(best) - 1e-9) {
         best = offer;
         start = local.t;
       }
