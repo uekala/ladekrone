@@ -382,3 +382,44 @@ def test_merge_sites_keeps_ac_and_dc_apart_and_falls_back_to_coordinates() -> No
     offers = find_offers([ac, dc, *no_address], *HOME, 5, Filters(), _local(12))
     sites = merge_sites(offers)
     assert sorted((o.station_id, o.merged) for o in sites) == [("ac", 1), ("dc", 1), ("x", 2)]
+
+
+def _dated_station(sid: str, lat_offset: float, kwh: float, updated: str) -> dict:
+    station = _plain_station(sid, lat_offset, 150, [{"t": "kwh", "v": kwh}])
+    station["r"][0]["u"] = updated
+    return station
+
+
+def test_stale_price_ranks_behind_current_ones() -> None:
+    # Ein Preis, den der Betreiber seit über 30 Tagen nicht gemeldet hat, ist
+    # nicht mehr der günstigste, auch wenn er niedriger ist.
+    stations = [
+        _dated_station("alt", 0.001, 0.44, "2026-03-03T21:58:25Z"),
+        _dated_station("frisch", 0.002, 0.69, "2026-10-20T14:00:00Z"),
+        _dated_station("ohne", 0.003, 0.72, ""),
+    ]
+    offers = find_offers(stations, *HOME, 5, Filters(), _local(12))
+    assert [o.station_id for o in offers] == ["frisch", "ohne", "alt"]
+
+
+def test_stale_price_counts_when_nothing_current() -> None:
+    stations = [_dated_station("alt", 0.001, 0.44, "2026-03-03T21:58:25Z")]
+    offers = find_offers(stations, *HOME, 5, Filters(), _local(12))
+    assert [o.station_id for o in offers] == ["alt"]
+
+
+def test_cheapest_ahead_skips_stale_prices() -> None:
+    from custom_components.ladekrone.pricing import cheapest_ahead
+
+    night = {"in": [{"t": [["23:00", "07:00"]]}]}
+    stale_night = _plain_station(
+        "alt-nacht", 0.001, 150, [{"t": "kwh", "v": 0.59}, {"t": "kwh", "v": 0.29, "w": night}]
+    )
+    stale_night["r"][0]["u"] = "2026-03-03T21:58:25Z"
+    fresh = _dated_station("frisch", 0.002, 0.49, "2026-10-20T14:00:00Z")
+    now = _local(20)
+    offers = find_offers([stale_night, fresh], *HOME, 5, Filters(), now)
+    assert offers[0].station_id == "frisch"
+    outlook = cheapest_ahead([stale_night, fresh], offers[0], *HOME, Filters(), now)
+    assert outlook.offer.station_id == "frisch"
+    assert outlook.start == now
