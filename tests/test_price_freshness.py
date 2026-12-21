@@ -54,9 +54,9 @@ def test_missing_timestamp_is_unknown():
 
 def test_web_app_uses_same_stale_limit():
     # Sensor, Karte und Web-App sollen denselben Preis als veraltet zeigen.
-    app = Path(__file__).parent.parent / "collector/ladekrone_collector/webapp/app.js"
-    match = re.search(r"const PRICE_STALE_MS = ([\d\s*]+);", app.read_text(encoding="utf-8"))
-    assert match, "PRICE_STALE_MS fehlt in app.js"
+    app = Path(__file__).parent.parent / "collector/ladekrone_collector/webapp/pricing.js"
+    match = re.search(r"export const PRICE_STALE_MS = ([\d\s*]+);", app.read_text(encoding="utf-8"))
+    assert match, "PRICE_STALE_MS fehlt in pricing.js"
     milliseconds = 1
     for factor in match.group(1).split("*"):
         milliseconds *= int(factor)
