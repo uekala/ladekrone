@@ -1,1 +1,5 @@
 pytest-homeassistant-custom-component
+# pip ignoriert Home Assistants package_constraints.txt. Unter Python 3.14
+# käme sonst habluetooth 10.x, dessen recover_adapter die Plugin-Fixture
+# noch patched. 9.0.0 ist die letzte Version, mit der tests (3.14) grün war.
+habluetooth==9.0.0; python_version >= "3.14"
