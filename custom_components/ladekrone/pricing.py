@@ -16,6 +16,7 @@ from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .const import PRICE_STALE_AFTER
 from .holidays import holiday_name, is_special_day
 
 LOCAL_TZ = ZoneInfo("Europe/Berlin")
@@ -526,6 +527,15 @@ def best_offer(
     )
 
 
+def is_stale(price: Price, now: datetime) -> bool:
+    """Ob der Betreiber den Preis seit mehr als ``PRICE_STALE_AFTER`` nicht gemeldet hat.
+
+    Ohne Zeitstempel gilt ein Preis nicht als alt.
+    """
+    updated = _parse_dt(price.updated)
+    return updated is not None and now - updated > PRICE_STALE_AFTER
+
+
 def find_offers(
     stations: list[dict],
     lat: float,
@@ -534,7 +544,11 @@ def find_offers(
     filters: Filters,
     now: datetime,
 ) -> list[Offer]:
-    """Alle passenden Angebote im Umkreis, nach Preis (oder Ladekosten) und Entfernung."""
+    """Alle passenden Angebote im Umkreis, nach Preis (oder Ladekosten) und Entfernung.
+
+    Veraltete Preise (siehe ``is_stale``) stehen hinter allen aktuellen; sie zählen
+    nur, wenn es im Umkreis keinen aktuellen gibt.
+    """
     local = now.astimezone(LOCAL_TZ)
     offers: list[Offer] = []
     for station in stations:
@@ -546,7 +560,7 @@ def find_offers(
             continue
         if offer is not None:
             offers.append(offer)
-    offers.sort(key=lambda o: (round(o.rank, 4), o.distance_km))
+    offers.sort(key=lambda o: (is_stale(o.price, now), round(o.rank, 4), o.distance_km))
     return offers
 
 
@@ -719,7 +733,8 @@ def cheapest_ahead(
     """Sucht das günstigste Angebot bis 24 Stunden im Voraus.
 
     Stationen mit festem Preis können später nicht günstiger werden als jetzt;
-    durchgerechnet werden deshalb nur die zeitabhängigen.
+    durchgerechnet werden deshalb nur die zeitabhängigen. Veraltete Preise
+    zählen hier nicht.
     """
     steps = steps if steps is not None else future_steps(now)
     best, start = current, now
@@ -730,7 +745,9 @@ def cheapest_ahead(
                 offer = _price_at(station, lat, lon, filters, when)
             except (KeyError, TypeError, ValueError):
                 continue
-            if offer is not None and (best is None or offer.rank < best.rank - 1e-9):
+            if offer is None or is_stale(offer.price, now):
+                continue
+            if best is None or offer.rank < best.rank - 1e-9:
                 best, start = offer, when
     if best is None:
         return None
