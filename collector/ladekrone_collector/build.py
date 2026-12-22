@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .datex import (
+    TAX_FIXED,
     RateUpdates,
     UnsupportedFormatError,
     diagnose,
@@ -369,7 +370,7 @@ def run(args: argparse.Namespace) -> int:
             dynamic = {"status": "error", "error": str(err)}
             _LOGGER.warning("%s: dynamische Preise nicht verfügbar: %s", key, err)
 
-        records = parse_document(document, key, updates)
+        records = parse_document(document, key, updates, source.get("max_gross"))
         diagnostics[key] = {
             "name": source["name"],
             "status": "ok",
@@ -378,6 +379,13 @@ def run(args: argparse.Namespace) -> int:
         }
         if dynamic is not None:
             diagnostics[key]["dynamic"] = dynamic
+        if tax_fixed := sum(1 for record, _evse in records if record.get(TAX_FIXED)):
+            diagnostics[key]["tax_fixed"] = tax_fixed
+            _LOGGER.warning(
+                "%s: %d Stationen melden Bruttopreise als netto, Steuer nicht noch einmal addiert",
+                key,
+                tax_fixed,
+            )
         holidays = sum(1 for record, _evse in records if uses_special_days(record.get("r", [])))
         _LOGGER.info("%s: %d Stationen gelesen, %d mit Feiertagsregel", key, len(records), holidays)
         parsed.append((source, records))
