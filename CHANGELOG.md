@@ -1,5 +1,15 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Web-App rechnet viel schneller.** Bei großem Umkreis stand die App nach jeder Auswahl spürbar still, am stärksten bei „Nach Entfernung“. Sie rechnete Tausende Stationen für jede Viertelstunde des nächsten Tages neu, auch wenn deren Preis sich gar nicht ändern kann. Die Ergebnisse sind dieselben.
+- **Web-App bei schlechter Verbindung.** Im Funkloch oder in der Tiefgarage wartete die App unbegrenzt. Jetzt zeigt sie nach wenigen Sekunden die zuletzt geladenen Preise mit einem Hinweis, ebenso bei einem Fehler des Servers. Nach einer Minute darf sie es wieder mit frischen Daten versuchen.
+- **Keine Preise vom falschen Ort.** Nach einem Ortswechsel standen die Preise des alten Orts unter dem neuen Namen, bis die Daten da waren.
+- **Standort fährt mit.** Kommst du mit „Meinen Standort verwenden“ nach einer Fahrt in die Web-App zurück, sucht sie rund um die neue Position. Bisher blieb sie beim alten Standort. Klappt die Standortbestimmung beim Start nicht, gilt der zuletzt gesuchte Ort.
+- Web-App: Aufgeklappte Stationen bleiben offen, wenn du etwa aus der Navigation zurückkommst oder sich die Preise aktualisieren.
+- Web-App: Die Ortssuche versteht „47798 Krefeld“ und „D-47798“, reagiert auf Enter auch vor den Vorschlägen und meldet „Kein Ort gefunden“ auch auf Englisch.
+- Web-App: Neue Grunddaten treffen nicht mehr auf bis zu 10 Minuten alte Preisdateien aus dem Cache des Browsers. Fehlt ein Teil der Umgebung, steht auch dort ein Knopf „Erneut versuchen“.
+
 ## 0.9.5
 
 - **Veraltete Preise zählen nicht mehr als günstigster.** Hat ein Betreiber einen Preis seit mehr als 30 Tagen nicht neu gemeldet (`price_freshness: stale`), stand er trotzdem ganz oben, wenn er der niedrigste war – etwa ein Preis vom März vor einem aktuellen. Jetzt stehen solche Preise in Sensor, Karte und Web-App hinter allen aktuellen; „Günstigster Preis“ und „Jetzt günstig“ nehmen den günstigsten aktuellen Preis. Nur wenn es im Umkreis keinen aktuellen gibt, zählt ein veralteter. „Später günstiger“ rechnet nur noch mit aktuellen Preisen. Preise ohne Zeitstempel gelten weiter als aktuell.

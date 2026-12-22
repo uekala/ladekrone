@@ -65,7 +65,7 @@ def test_share_url_omits_defaults_and_own_location_label(result: dict) -> None:
 
 def test_shared_search_is_validated(result: dict) -> None:
     assert result["none"] is None
-    assert result["bad"] == [None, None, None]
+    assert result["bad"] == [None, None, None, None]
     hostile = result["hostile"]
     assert hostile["filters"] == {
         "radius": 10,
@@ -108,3 +108,20 @@ def test_price_levels_split_the_range_in_thirds(result: dict) -> None:
     assert result["levels"] == ["low", "low", "mid", "mid", "high", "high"]
     # zu kleine Spanne, zu wenige Angebote oder keine: keine Einordnung
     assert result["flat"] == [None, None, None]
+
+
+def test_cached_data_is_replaced_soon(result: dict) -> None:
+    requests, at_once, after_a_minute = result["spare"]
+    assert requests == 1  # zwei Suchen zugleich, ein Abruf von meta.json
+    assert at_once == 0.33
+    assert after_a_minute == 0.31
+
+
+def test_place_search(result: dict) -> None:
+    krefeld, koeln = ["47798 Krefeld"], ["Köln"]
+    assert result["search"] == [krefeld, krefeld, krefeld, krefeld, koeln, koeln, [], []]
+
+
+def test_only_changing_prices_are_recalculated(result: dict) -> None:
+    # Grenzen außerhalb der nächsten 24 Stunden ändern nichts, Grenzen darin und Zeitfenster schon
+    assert result["changes"] == [False, False, False, True, True, True]
