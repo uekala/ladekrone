@@ -64,9 +64,24 @@ function berlinToMs(y, mo, d, h, mi, s, frac) {
 const ISO_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 
+// Dieselben Zeitangaben kommen bei jeder Auswertung tausendfach vor (jede Station, jede
+// Viertelstunde der Vorschau). Einmal gelesen genügt.
+const PARSED_MAX = 50000;
+const parsedDates = new Map();
+
 /** Wie _parse_dt: ISO-Zeitpunkt, ohne Zone als Ortszeit gelesen. */
 export function parseDt(value) {
   if (typeof value !== "string") return null;
+  let parsed = parsedDates.get(value);
+  if (parsed === undefined) {
+    parsed = readDt(value);
+    if (parsedDates.size >= PARSED_MAX) parsedDates.clear();
+    parsedDates.set(value, parsed);
+  }
+  return parsed;
+}
+
+function readDt(value) {
   const m = ISO_RE.exec(value.trim());
   if (!m) return null;
   const [, y, mo, d, h = "0", mi = "0", s = "0", fracRaw = "", zone] = m;
@@ -546,6 +561,24 @@ export function isTimeDependent(station) {
   return rates.some((rate) => hasTime(rate.w) || (rate.p || []).some((c) => hasTime(c.w)));
 }
 
+/**
+ * Kann sich der Preis der Station nach `from` bis einschließlich `to` überhaupt ändern?
+ * Viele Tarife tragen nur Beginn und Ende ihrer Gültigkeit, oft über Jahre. Liegt keine
+ * dieser Grenzen im Zeitraum, bleibt der Preis gleich, und die Vorschau muss die Station
+ * nicht für jede Viertelstunde neu rechnen.
+ */
+export function changesBetween(station, from, to) {
+  const changes = (w) => {
+    if (!w) return false;
+    if (filled(w.in) || filled(w.ex)) return true;
+    const start = parseDt(w.s);
+    const end = parseDt(w.e);
+    return (start !== null && start > from && start <= to) || (end !== null && end >= from && end < to);
+  };
+  const rates = [...(station.r || []), ...(station.x || [])];
+  return rates.some((rate) => changes(rate.w) || (rate.p || []).some((c) => changes(c.w)));
+}
+
 /** Viertelstunden ab der nächsten vollen Viertelstunde, wie future_steps. */
 export function futureSteps(nowMs, count = HORIZON_STEPS) {
   const minute = Math.floor(nowMs / 60000) * 60000;
@@ -568,10 +601,11 @@ export function nextChange(station, lat, lon, filters, currentKwh, locals) {
   return [null, null];
 }
 
-export function annotateChanges(offers, byId, lat, lon, filters, locals) {
+export function annotateChanges(offers, byId, lat, lon, filters, nowMs, locals) {
+  const last = locals.length ? locals[locals.length - 1].t : nowMs;
   for (const offer of offers) {
     const station = byId.get(offer.stationId);
-    if (!station || !isTimeDependent(station)) continue;
+    if (!station || !changesBetween(station, nowMs, last)) continue;
     [offer.until, offer.nextPrice] = nextChange(station, lat, lon, filters, offer.price.kwh, locals);
   }
 }
@@ -579,9 +613,12 @@ export function annotateChanges(offers, byId, lat, lon, filters, locals) {
 export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals) {
   let best = current;
   let start = nowMs;
+  const last = locals.length ? locals[locals.length - 1].t : nowMs;
   const dependent = nearby.filter(isTimeDependent);
-  for (const local of locals) {
-    for (const station of dependent) {
+  const changing = new Set(dependent.filter((s) => changesBetween(s, nowMs, last)));
+  for (const [step, local] of locals.entries()) {
+    // Unveränderliche Preise einmal ansehen, danach nur noch die wechselnden
+    for (const station of step === 0 ? dependent : changing) {
       const offer = safe(() => bestOffer(station, lat, lon, filters, local));
       if (!offer || isStale(offer.price, nowMs)) continue;
       if (best === null || offerRank(offer) < offerRank(best) - 1e-9) {
@@ -593,21 +630,28 @@ export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals)
   if (best === null) return null;
   const station = nearby.find((s) => s.id === best.stationId);
   let end = null;
-  if (station && isTimeDependent(station)) {
+  if (station && changing.has(station)) {
     [end] = nextChange(station, lat, lon, filters, best.price.kwh, locals.filter((l) => l.t > start));
   }
   return { offer: best, start, end };
 }
 
-/** Alles für eine Anzeige: Angebote (Top 5 mit Zeitfenster), Vorschau, Anzahl. */
-export function evaluate(stations, lat, lon, radiusKm, rawFilters, nowMs, annotate = TOP_OFFERS) {
+const byDistance = (a, b) => a.distanceKm - b.distanceKm;
+
+/**
+ * Alles für eine Anzeige: Angebote (die ersten `annotate` mit Zeitfenster), Vorschau, Anzahl.
+ * `nearest`: dieselben Angebote zusätzlich nach Entfernung; das Zeitfenster bekommen dann
+ * die nächsten statt der günstigsten.
+ */
+export function evaluate(stations, lat, lon, radiusKm, rawFilters, nowMs, annotate = TOP_OFFERS, near = false) {
   const filters = normalizeFilters(rawFilters);
   const nearby = stationsInRadius(stations, lat, lon, radiusKm);
   const offers = mergeSites(findOffers(nearby, lat, lon, radiusKm, filters, nowMs));
   const locals = stepLocals(futureSteps(nowMs));
   const byId = new Map(nearby.filter((s) => "id" in s).map((s) => [s.id, s]));
-  annotateChanges(offers.slice(0, annotate), byId, lat, lon, filters, locals);
+  const nearest = near ? [...offers].sort(byDistance) : null;
+  annotateChanges((nearest || offers).slice(0, annotate), byId, lat, lon, filters, nowMs, locals);
   const outlook = cheapestAhead(nearby, offers[0] || null, lat, lon, filters, nowMs, locals);
   const count = countStations(nearby, lat, lon, radiusKm, filters);
-  return { offers, outlook, count };
+  return { offers, nearest, outlook, count };
 }

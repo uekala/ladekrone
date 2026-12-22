@@ -74,7 +74,7 @@ export const TEXT = {
     loadErrorShort: "Die Preise konnten nicht geladen werden. Prüf deine Verbindung.",
     retry: "Erneut versuchen",
     partial: "Ein Teil der Umgebung konnte nicht geladen werden. Die Liste ist vielleicht unvollständig.",
-    offline: "Du bist offline. Angezeigt werden die zuletzt geladenen Preise.",
+    offline: "Keine oder schlechte Verbindung. Angezeigt werden die zuletzt geladenen Preise.",
     summary: (n, count, r) => `${n} von ${count} passenden Stationen im Umkreis von ${r} km melden gerade einen Preis.`,
     saved: "★ Gemerkt",
     save: "☆ Merken",
@@ -89,6 +89,7 @@ export const TEXT = {
     geoDenied:
       "Der Standort ist für diese Seite blockiert. Gib einen Ort oder eine PLZ ein, oder erlaube den Standort in den Einstellungen deines Browsers.",
     geoFailed: "Der Standort ließ sich gerade nicht bestimmen. Gib einen Ort oder eine PLZ ein.",
+    noPlace: "Kein Ort gefunden",
     searchDown: "Die Ortssuche ist gerade nicht erreichbar.",
     iosHint: "Auf dem iPhone: Teilen antippen und dann „Zum Home-Bildschirm“ wählen.",
     map: "Karte",
@@ -156,7 +157,7 @@ export const TEXT = {
     loadErrorShort: "The prices could not be loaded. Check your connection.",
     retry: "Try again",
     partial: "Part of the area could not be loaded. The list may be incomplete.",
-    offline: "You are offline. Showing the prices loaded last.",
+    offline: "No connection or a poor one. Showing the prices loaded last.",
     summary: (n, count, r) => `${n} of ${count} matching stations within ${r} km report a price right now.`,
     saved: "★ Saved",
     save: "☆ Save",
@@ -171,6 +172,7 @@ export const TEXT = {
     geoDenied:
       "Location is blocked for this site. Enter a town or postcode, or allow location in your browser settings.",
     geoFailed: "Your location could not be determined right now. Enter a town or postcode.",
+    noPlace: "No place found",
     searchDown: "The place search is unavailable right now.",
     iosHint: "On iPhone: tap Share, then “Add to Home Screen”.",
     map: "Map",
