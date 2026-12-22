@@ -14,6 +14,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from .datex import TAX_FIXED
+
 STATE_VERSION = 1
 MAX_ENTRIES = 6
 PUBLISHED_ENTRIES = 4
@@ -87,12 +89,16 @@ def update(state: dict[str, Any], stations: list[dict], today: date) -> int:
     day = today.isoformat()
     with_history = 0
     for record in stations:
+        tax_fixed = record.pop(TAX_FIXED, False)
         price = reference_price(record)
         if price is None:
             continue
         entry = known.get(record["id"])
         if not isinstance(entry, dict) or not isinstance(entry.get("p"), list) or not entry["p"]:
             entry = known[record["id"]] = {"p": [[day, price]]}
+        elif tax_fixed and not entry.get("t"):
+            # Bisher mit doppelter Mehrwertsteuer notiert: Die Korrektur ist keine Preissenkung.
+            entry["p"] = [[entry["p"][-1][0], price]]
         else:
             points = entry["p"]
             if points[-1][1] != price:
@@ -104,6 +110,8 @@ def update(state: dict[str, Any], stations: list[dict], today: date) -> int:
                 else:
                     points.append([day, price])
                 del points[:-MAX_ENTRIES]
+        if tax_fixed:
+            entry["t"] = 1
         entry["s"] = day
         if len(entry["p"]) > 1:
             record["h"] = [list(point) for point in entry["p"][-PUBLISHED_ENTRIES:]]

@@ -1,5 +1,10 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Aral pulse nicht mehr rund 21 % zu teuer.** Eco-Movement kennzeichnet die Preise von Aral als netto, obwohl die Mehrwertsteuer schon enthalten ist. Der Datensammler schlug sie ein zweites Mal auf: 0,96 € statt rund 0,80 €. Jetzt erkennt er das am Höchstpreis laut Preisliste. Meldet die Quelle später echte Nettopreise, rechnet er wieder normal. Der gemeldete Wert liegt weiter 1,5 ct über der Preisliste. Im Preisverlauf erscheint die Korrektur nicht als Preissenkung.
+- **Daten häufiger aktuell.** GitHub ließ die meisten stündlichen Läufe des Datensammlers aus, es blieben zwei bis sechs am Tag. Er hat jetzt vier Termine je Stunde und bricht sofort ab, solange die Daten jünger als 50 Minuten sind.
+
 ## 0.9.5
 
 - **Veraltete Preise zählen nicht mehr als günstigster.** Hat ein Betreiber einen Preis seit mehr als 30 Tagen nicht neu gemeldet (`price_freshness: stale`), stand er trotzdem ganz oben, wenn er der niedrigste war – etwa ein Preis vom März vor einem aktuellen. Jetzt stehen solche Preise in Sensor, Karte und Web-App hinter allen aktuellen; „Günstigster Preis“ und „Jetzt günstig“ nehmen den günstigsten aktuellen Preis. Nur wenn es im Umkreis keinen aktuellen gibt, zählt ein veralteter. „Später günstiger“ rechnet nur noch mit aktuellen Preisen. Preise ohne Zeitstempel gelten weiter als aktuell.
