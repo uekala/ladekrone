@@ -430,6 +430,29 @@ def test_cheapest_ahead_skips_stale_prices() -> None:
     assert outlook.start == now
 
 
+def test_cheapest_ahead_uses_stale_prices_when_nothing_current() -> None:
+    from custom_components.ladekrone.pricing import cheapest_ahead
+
+    night = {"in": [{"t": [["23:00", "07:00"]]}]}
+    station = _plain_station(
+        "alt-nacht", 0.001, 150, [{"t": "kwh", "v": 0.59}, {"t": "kwh", "v": 0.29, "w": night}]
+    )
+    station["r"][0]["u"] = "2026-03-03T21:58:25Z"
+    now = _local(20)
+    offers = find_offers([station], *HOME, 5, Filters(), now)
+    outlook = cheapest_ahead([station], offers[0], *HOME, Filters(), now)
+    assert outlook.offer.price.kwh == 0.29
+    assert outlook.start == _local(23)
+    # Ein später günstiger aktueller Preis geht vor, auch wenn der alte niedriger ist.
+    fresh = _plain_station("frisch-nacht", 0.002, 150, [{"t": "kwh", "v": 0.35, "w": night}])
+    fresh["r"][0]["u"] = "2026-10-20T14:00:00Z"
+    both = [station, fresh]
+    offers = find_offers(both, *HOME, 5, Filters(), now)
+    assert offers[0].station_id == "alt-nacht"
+    outlook = cheapest_ahead(both, offers[0], *HOME, Filters(), now)
+    assert outlook.offer.station_id == "frisch-nacht"
+
+
 def test_detour_moves_far_station_back() -> None:
     price = [{"t": "kwh", "v": 0.50}]
     near, far = _plain_station("near", 0.001, 150, price), _plain_station("far", 0.18, 150, price)
