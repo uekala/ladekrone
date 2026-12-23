@@ -414,9 +414,11 @@ class LadekroneCard extends HTMLElement {
       if (has(ahead) && ahead.attributes.now === false && Number(ahead.state) < best.price - 1e-9) {
         const o = ahead.attributes;
         const where = [o.operator || t.unknown, splitAddress(o.address).city].filter(Boolean).join(", ");
+        const at = t.laterAt(f.when(o.from), o.until ? f.when(o.until, o.from) : "", where, f.one(o.distance_km ?? 0));
+        const oldAhead = this._old(o, f);
         body += `<aside class="later">${CLOCK}
           <strong>${esc(t.later(f.euro(Number(ahead.state))))}</strong>
-          <p>${esc(t.laterAt(f.when(o.from), o.until ? f.when(o.until, o.from) : "", where, f.one(o.distance_km ?? 0)))}</p>
+          <p>${esc(oldAhead ? `${at} · ${t.oldShort(oldAhead)}` : at)}</p>
         </aside>`;
       }
 

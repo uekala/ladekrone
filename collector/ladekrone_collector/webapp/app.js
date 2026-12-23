@@ -405,10 +405,11 @@ function renderLater(outlook, current) {
   if (!outlook || !current || outlook.start === null || offerRank(outlook.offer) >= offerRank(current) - 1e-9) return "";
   const o = outlook.offer;
   const { city } = splitAddress(o.address);
+  const old = oldPriceDate(o.price);
   const text = T.laterText(when(outlook.start), outlook.end ? when(outlook.end) : "", o.operator || T.unknown, city, one.format(o.distanceKm));
   return `<aside class="later" aria-label="${esc(T.laterLabel)}">${CLOCK_ICON}
     <strong>${esc(T.laterTitle(euro.format(o.price.kwh)))}</strong>
-    <p>${esc(text)}</p>
+    <p>${esc(old ? `${text} · ${T.oldShort(old)}` : text)}</p>
   </aside>`;
 }
 

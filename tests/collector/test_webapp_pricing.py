@@ -212,6 +212,20 @@ def _synthetic() -> list[dict]:
         *_tariff_stations(),
         *_broken_time_stations(),
         *_limited_stations(),
+        *_stale_stations(),
+    ]
+
+
+def _stale_stations() -> list[dict]:
+    """Netze, die ihre Nachttarife seit Langem nicht gemeldet haben."""
+
+    def rates(day: float, night: float) -> list[dict]:
+        prices = [{"t": "kwh", "v": day}, {"t": "kwh", "v": night, "w": AT_NIGHT}]
+        return [{"p": prices, "u": "2025-06-01T00:00:00Z"}]
+
+    return [
+        _station("old-near", 0.005, [DC], rates(0.62, 0.41), o="Altnetz"),
+        _station("old-far", 0.012, [DC], rates(0.66, 0.36), o="Altnetz"),
     ]
 
 
@@ -500,6 +514,7 @@ FILTERS = [
     {"connector": "ccs", "minPowerKw": 150},
     {"operators": ["tesla"]},
     {"operators": ["enbw", "stadtwerke"]},
+    {"operators": ["altnetz"]},
     {"chargeKwh": 10},
     {"chargeKwh": 40, "minPowerKw": 50},
     {"chargeKwh": 75},
@@ -569,6 +584,8 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
                 case["filters"].get("tariff", "adhoc") != "adhoc" and js_offer[14] == "adHoc"
             )
         assert js["outlook"] == py["outlook"], case
+        if case["filters"] == {"operators": ["altnetz"]}:
+            assert py["outlook"][:2] == ["old-far", 0.36], case
         for offer in py["offers"]:
             if offer[0] == "bad-clock" and offer[14] == "adHoc":
                 assert offer[1] == 0.58, case

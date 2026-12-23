@@ -850,10 +850,12 @@ def cheapest_ahead(
 
     Stationen mit festem Preis können später nicht günstiger werden als jetzt;
     durchgerechnet werden deshalb nur die zeitabhängigen. Veraltete Preise
-    zählen hier nicht.
+    zählen wie in ``find_offers`` nur, wenn es keinen aktuellen gibt.
     """
     steps = steps if steps is not None else future_steps(now)
     best, start = current, now
+    only_stale = current is None or is_stale(current.price, now)
+    old, old_start = current, now
     dependent = [s for s in nearby if is_time_dependent(s)]
     for when in steps:
         for station in dependent:
@@ -861,10 +863,16 @@ def cheapest_ahead(
                 offer = _price_at(station, lat, lon, filters, when)
             except (KeyError, TypeError, ValueError):
                 continue
-            if offer is None or is_stale(offer.price, now):
+            if offer is None:
+                continue
+            if is_stale(offer.price, now):
+                if only_stale and (old is None or offer.rank < old.rank - 1e-9):
+                    old, old_start = offer, when
                 continue
             if best is None or offer.rank < best.rank - 1e-9:
                 best, start = offer, when
+    if best is current:
+        best, start = old, old_start
     if best is None:
         return None
     station = next((s for s in nearby if s.get("id") == best.station_id), None)
