@@ -12,6 +12,7 @@ import pytest
 
 from custom_components.ladekrone.pricing import (
     Filters,
+    OwnTariff,
     annotate_changes,
     cheapest_ahead,
     count_stations,
@@ -410,6 +411,10 @@ def _python(stations: list[dict], case: dict) -> dict:
         connector=raw.get("connector", "any"),
         operators=tuple(raw.get("operators", ())),
         charge_kwh=raw.get("chargeKwh", 0),
+        own_tariffs=tuple(
+            OwnTariff(t["name"], t["kwh"], tuple(t["networks"]), t["current"])
+            for t in raw.get("ownTariffs", ())
+        ),
         consumption=raw.get("consumption", 0),
         tariff=raw.get("tariff", "adhoc"),
     )
@@ -443,6 +448,7 @@ def _python(stations: list[dict], case: dict) -> dict:
                 o.connectors,
                 o.price.tariff,
                 o.price.tariff_name,
+                o.adhoc_kwh,
                 None if o.detour_cost is None else round(o.detour_cost, 9),
                 None if o.detour_km is None else round(o.detour_km, 9),
             ]
@@ -468,6 +474,12 @@ MOMENTS = [
     datetime(2026, 12, 24, 15, 0, tzinfo=UTC),  # Heiligabend, Weihnachten folgt
     datetime(2026, 12, 31, 22, 40, tzinfo=UTC),  # Silvester, Neujahr folgt
 ]
+
+
+def _own(name: str, kwh: float, networks: list[str], current: str = "any") -> dict:
+    return {"name": name, "kwh": kwh, "networks": networks, "current": current}
+
+
 FILTERS = [
     {},
     {"minPowerKw": 50},
@@ -482,6 +494,8 @@ FILTERS = [
     {"chargeKwh": 20, "consumption": 25},
     {"chargeKwh": 40, "consumption": 18.5, "tariff": "contract"},
     {"consumption": 18},
+    {"ownTariffs": [_own("Karte", 0.44, ["Tesla", "hofnetz"]), _own("AC", 0.29, [], "ac")]},
+    {"ownTariffs": [_own("Alle", 0.5, [])], "chargeKwh": 40, "tariff": "contract"},
     {"tariff": "contract"},
     {"tariff": "subscription"},
     {"tariff": "contract", "chargeKwh": 20, "minPowerKw": 50},
@@ -515,7 +529,7 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert len(js_results) == len(cases)
     checked_changes = checked_costs = checked_history = checked_merged = 0
     checked_contract = checked_subscription = checked_adhoc_fallback = 0
-    checked_bad_clock = checked_detour = 0
+    checked_bad_clock = checked_detour = checked_own = 0
     for case, js in zip(cases, js_results, strict=True):
         py = _python(stations, case)
         assert js["count"] == py["count"], case
@@ -529,9 +543,10 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
             else:
                 assert js_offer[7] == pytest.approx(py_offer[7], abs=1e-9), case
                 checked_costs += 1
-            assert js_offer[8:16] == py_offer[8:16], (case, js_offer, py_offer)
-            assert js_offer[16:] == pytest.approx(py_offer[16:], abs=1e-8), case
-            checked_detour += js_offer[16] is not None
+            assert js_offer[8:17] == py_offer[8:17], (case, js_offer, py_offer)
+            assert js_offer[17:] == pytest.approx(py_offer[17:], abs=1e-8), case
+            checked_own += js_offer[14] == "own"
+            checked_detour += js_offer[17] is not None
             checked_history += js_offer[8] is not None
             checked_merged += js_offer[10] > 1
             checked_changes += js_offer[3] is not None
@@ -542,7 +557,7 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
             )
         assert js["outlook"] == py["outlook"], case
         for offer in py["offers"]:
-            if offer[0] == "bad-clock":
+            if offer[0] == "bad-clock" and offer[14] == "adHoc":
                 assert offer[1] == 0.58, case
                 checked_bad_clock += 1
     assert checked_changes > 20  # die Zeitfenster wurden wirklich geprüft
@@ -552,5 +567,6 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert checked_contract > 20  # Vertragstarife
     assert checked_subscription > 20  # Abo-Tarife
     assert checked_adhoc_fallback > 20  # und der Rückfall auf Ad-hoc, wenn der Tarif fehlt
+    assert checked_own > 50  # eigene Tarife
     assert checked_detour > 100  # und der Umweg
     assert checked_bad_clock > 5  # und die Station mit unlesbaren Uhrzeiten

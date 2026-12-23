@@ -133,3 +133,10 @@ def test_place_search(result: dict) -> None:
 def test_only_changing_prices_are_recalculated(result: dict) -> None:
     # Grenzen außerhalb der nächsten 24 Stunden ändern nichts, Grenzen darin und Zeitfenster schon
     assert result["changes"] == [False, False, False, True, True, True]
+
+
+def test_own_tariffs_are_validated(result: dict) -> None:
+    card, everywhere, *invalid = result["tariffs"]
+    assert card == {"name": "Karte", "kwh": 0.39, "networks": ["EnBW", "Aral"], "current": "dc"}
+    assert everywhere == {"name": "A", "kwh": 0.5, "networks": [], "current": "any"}
+    assert invalid == [None] * 5

@@ -2,7 +2,7 @@
 import { pathToFileURL } from "node:url";
 
 const appUrl = pathToFileURL(process.argv[2]);
-const { shareUrl, parseShared, breakEvenKwh, loadTiles, priceLevels, buildPlaceIndex, searchPlaces } = await import(appUrl.href);
+const { shareUrl, parseShared, breakEvenKwh, loadTiles, priceLevels, buildPlaceIndex, searchPlaces, cleanTariff } = await import(appUrl.href);
 const { tilesForRadius, changesBetween } = await import(new URL("./pricing.js", appUrl).href);
 const base = "https://example.org/ladekrone/app/?alt=1#x";
 const place = { lat: 51.33456789, lon: 6.56712345, label: "Krefeld & Umgebung", gps: false };
@@ -75,6 +75,8 @@ process.stdout.write(JSON.stringify({
   back: parseShared(new URL(url).search),
   defaults: parseShared(new URL(plain).search),
   near: shareUrl(base, place, { ...filters, charge: "near" }),
+  tariffs: [{ name: " Karte ", kwh: "0,39 €", networks: "EnBW, , Aral", current: "dc" }, { name: "A", kwh: 0.5, networks: ["alle"] },
+    { name: "", kwh: 0.5 }, { name: "x", kwh: "abc" }, { name: "x", kwh: "" }, { name: "x", kwh: 39 }, null].map(cleanTariff),
   lonelyDetour: parseShared("?lat=51&lon=6&verbrauch=18").filters.detour,
   nearBack: parseShared("?lat=51&lon=6&kwh=near").filters.charge,
   levels: (() => {
