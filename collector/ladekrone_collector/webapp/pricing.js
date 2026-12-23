@@ -113,6 +113,9 @@ export function distanceKm(lat1, lon1, lat2, lon2) {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
+/** Entfernung einer Station: vom Ort oder, mit Strecke, von ihr (`offKm` aus route.js). */
+const awayKm = (lat, lon, station) => station.offKm ?? distanceKm(lat, lon, station.la, station.lo);
+
 export function tilesForRadius(lat, lon, radiusKm, tileDeg) {
   const dlat = radiusKm / 111.32;
   const dlon = radiusKm / (111.32 * Math.max(0.01, Math.cos(rad(lat))));
@@ -457,7 +460,7 @@ export function bestOffer(station, lat, lon, filters, local) {
   const prefer = TARIFF_POLICY[filters.tariff] || null;
   const state = station.bl ?? null;
   if (!validityMatches(station.oh, local, state)) return null; // gerade geschlossen
-  const distance = distanceKm(lat, lon, station.la, station.lo);
+  const distance = awayKm(lat, lon, station);
   let best = null;
   for (const group of station.g || []) {
     if (!groupMatches(group, filters)) continue;
@@ -492,6 +495,7 @@ export function bestOffer(station, lat, lon, filters, local) {
     latitude: station.la,
     longitude: station.lo,
     distanceKm: distance,
+    atKm: station.atKm ?? null, // Kilometer ab Start, nur mit Strecke
     price,
     powerKw: group.kw ?? null,
     current: group.c ?? null,
@@ -523,7 +527,7 @@ function safe(fn) {
 
 export function stationsInRadius(stations, lat, lon, radiusKm) {
   return stations.filter((s) => {
-    const d = safe(() => distanceKm(lat, lon, s.la, s.lo));
+    const d = safe(() => awayKm(lat, lon, s));
     return d !== undefined && d <= radiusKm;
   });
 }
@@ -539,7 +543,7 @@ export function findOffers(stations, lat, lon, radiusKm, filters, nowMs) {
   const local = localTime(nowMs);
   const offers = [];
   for (const station of stations) {
-    if (!(distanceKm(lat, lon, station.la, station.lo) <= radiusKm)) continue;
+    if (!(awayKm(lat, lon, station) <= radiusKm)) continue;
     const offer = safe(() => bestOffer(station, lat, lon, filters, local));
     if (offer) offers.push(offer);
   }
@@ -590,7 +594,7 @@ export function mergeSites(offers) {
 export function countStations(stations, lat, lon, radiusKm, filters) {
   let total = 0;
   for (const station of stations) {
-    if (!(distanceKm(lat, lon, station.la, station.lo) <= radiusKm)) continue;
+    if (!(awayKm(lat, lon, station) <= radiusKm)) continue;
     if (operatorMatches(station, filters.operators) && (station.g || []).some((g) => groupMatches(g, filters))) {
       total += 1;
     }
@@ -686,7 +690,8 @@ export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals)
   return { offer: best, start, end };
 }
 
-const byDistance = (a, b) => a.distanceKm - b.distanceKm;
+// Mit Strecke zählt die Reihenfolge auf der Fahrt.
+const byDistance = (a, b) => (a.atKm ?? a.distanceKm) - (b.atKm ?? b.distanceKm);
 
 /**
  * Alles für eine Anzeige: Angebote (die ersten `annotate` mit Zeitfenster), Vorschau, Anzahl.
