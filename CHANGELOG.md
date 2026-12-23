@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Vorschau auch bei alten Preisen richtig.** Hatte im Umkreis kein Betreiber seinen Preis in den letzten 30 Tagen neu gemeldet, fehlten günstigere Zeiten in der Vorschau: „Günstigster Preis in 24 h“ zeigte den Preis von jetzt, und „Jetzt günstig“ blieb an, obwohl es nachts billiger wird. Jetzt zählen veraltete Preise auch in der Vorschau, aber wie beim günstigsten Preis nur, wenn es keinen aktuellen gibt. „Später günstiger“ nennt dann in Karte und Web-App das Datum der letzten Meldung („Preis vom 06.11.2026“).
+
 ## 0.10.0
 
 - **Für alle E-Autos.** Ladekrone behandelt Supercharger wie jedes andere Ladenetz: Die Karte nennt Betreiber, Straße und Ort, und der Hinweis auf die Tesla-App ist weg. Beispiele in Einstellungen und README sind neutral. Bestehende Suchgebiete, Filter und Standorte laufen unverändert weiter.
