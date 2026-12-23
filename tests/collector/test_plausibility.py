@@ -132,6 +132,16 @@ def test_report_warns_only_for_new_findings(tmp_path: Path, monkeypatch, capsys)
     assert "N\\|" in summary.read_text(encoding="utf-8")
 
 
+def test_report_caps_warnings_and_names_the_rest(monkeypatch, capsys) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    stations = [station for i in range(8) for station in _network(f"N{i}", [39.0])]
+    _report_prices(check(empty_state(), stations, TODAY))
+    out = capsys.readouterr().out
+    assert out.count("::warning") == 6
+    assert "3 weitere" in out
+
+
 def test_tesla_dynamic_feed_is_off() -> None:
     tesla = next(s for s in load_sources(SOURCES) if s["key"] == "tesla")
     assert "dynamic" not in tesla
