@@ -456,6 +456,7 @@ export function bestOffer(station, lat, lon, filters, local) {
   if (!operatorMatches(station, filters.operators)) return null;
   const prefer = TARIFF_POLICY[filters.tariff] || null;
   const state = station.bl ?? null;
+  if (!validityMatches(station.oh, local, state)) return null; // gerade geschlossen
   const distance = distanceKm(lat, lon, station.la, station.lo);
   let best = null;
   for (const group of station.g || []) {
@@ -505,6 +506,7 @@ export function bestOffer(station, lat, lon, filters, local) {
     adhocKwh: adhoc,
     previousPrice,
     priceSince,
+    limitedHours: Boolean(station.oh),
     merged: 1,
   };
 }
@@ -603,6 +605,7 @@ export function countStations(stations, lat, lon, radiusKm, filters) {
 const hasTime = (w) => Boolean(w && (filled(w.in) || filled(w.ex) || w.s || w.e));
 
 export function isTimeDependent(station) {
+  if (hasTime(station.oh)) return true;
   const rates = [...(station.r || []), ...(station.x || [])];
   return rates.some((rate) => hasTime(rate.w) || (rate.p || []).some((c) => hasTime(c.w)));
 }
@@ -621,6 +624,7 @@ export function changesBetween(station, from, to) {
     const end = parseDt(w.e);
     return (start !== null && start > from && start <= to) || (end !== null && end >= from && end < to);
   };
+  if (changes(station.oh)) return true;
   const rates = [...(station.r || []), ...(station.x || [])];
   return rates.some((rate) => changes(rate.w) || (rate.p || []).some((c) => changes(c.w)));
 }

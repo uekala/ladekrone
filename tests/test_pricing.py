@@ -12,9 +12,12 @@ from custom_components.ladekrone.pricing import (
     LOCAL_TZ,
     Filters,
     OwnTariff,
+    annotate_changes,
     charge_cost,
+    cheapest_ahead,
     current_price,
     find_offers,
+    future_steps,
     merge_sites,
     parse_own_tariffs,
     period_matches,
@@ -490,3 +493,33 @@ def test_own_tariff_applies_where_cheaper_or_without_price() -> None:
     assert offers["c"].price.kwh == 0.40
     assert "adhoc_price" not in offers["c"].as_dict()
     assert offers["d"].price.tariff == "adHoc"
+
+
+def test_closed_station_is_skipped_and_returns_when_open() -> None:
+    shop = {
+        **_plain_station("shop", 0.001, 150, [{"t": "kwh", "v": 0.29}]),
+        "oh": {"in": [{"d": [0, 1, 2, 3, 4, 5], "t": [["08:00", "20:00"]]}]},
+    }
+    always = _plain_station("always", 0.002, 150, [{"t": "kwh", "v": 0.49}])
+    stations = [shop, always]
+
+    def ids(now: datetime) -> list[str]:
+        return [o.station_id for o in find_offers(stations, *HOME, 5, Filters(), now)]
+
+    assert ids(_local(12)) == ["shop", "always"]
+    assert ids(_local(21)) == ["always"]
+    assert ids(_local(12, day=25)) == ["always"]  # Sonntag
+
+    # Abends: ab 8 Uhr wieder günstiger. Mittags: offen bis 20 Uhr.
+    night = _local(21)
+    [current] = find_offers(stations, *HOME, 5, Filters(), night)
+    outlook = cheapest_ahead(stations, current, *HOME, Filters(), night)
+    assert outlook.offer.station_id == "shop"
+    assert outlook.start == _local(8, day=28)
+    noon = find_offers(stations, *HOME, 5, Filters(), _local(12))
+    annotate_changes(
+        noon, {s["id"]: s for s in stations}, *HOME, Filters(), future_steps(_local(12))
+    )
+    assert (noon[0].until, noon[0].next_price) == (_local(20), None)
+    assert noon[0].as_dict()["limited_hours"] is True
+    assert "limited_hours" not in noon[1].as_dict()
