@@ -53,12 +53,12 @@ h1{font:750 clamp(2rem,8.5vw,2.9rem)/1.05 "Bricolage",sans-serif;letter-spacing:
 .search input::placeholder{color:var(--muted);opacity:1}
 .search input:focus{border-color:var(--link)}
 .search input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-#suggestions{position:absolute;z-index:5;left:0;right:0;top:calc(100% + .4rem);margin:0;padding:.35rem;
+.suggestions{position:absolute;z-index:5;left:0;right:0;top:calc(100% + .4rem);margin:0;padding:.35rem;
   list-style:none;background:var(--paper);border:1.5px solid var(--line);border-radius:1.1rem;
   box-shadow:0 12px 30px -12px rgb(43 27 61 / .35)}
-#suggestions li{padding:.6rem .8rem;border-radius:.75rem;cursor:pointer;display:flex;justify-content:space-between;gap:1rem}
-#suggestions li small{color:var(--muted)}
-#suggestions li[aria-selected="true"],#suggestions li:hover{background:var(--wash)}
+.suggestions li{padding:.6rem .8rem;border-radius:.75rem;cursor:pointer;display:flex;justify-content:space-between;gap:1rem}
+.suggestions li small{color:var(--muted)}
+.suggestions li[aria-selected="true"],.suggestions li:hover{background:var(--wash)}
 
 .note{margin:1rem 0 0;padding:.8rem 1rem;border-radius:1rem;background:var(--wash)}
 .note.error{color:var(--danger)}
@@ -159,6 +159,7 @@ h1{font:750 clamp(2rem,8.5vw,2.9rem)/1.05 "Bricolage",sans-serif;letter-spacing:
   font:700 .9rem/1.2 "Atkinson",system-ui,sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .map-pin.best{background:var(--gold);font-size:1rem}
 .map-here{width:1rem;height:1rem;border-radius:50%;background:#5B3FD6;border:3px solid #FFFFFF;box-shadow:0 0 0 2px #5B3FD6}
+.map-here.goal{background:#F7B500}
 .map-popup{color:#2B1B3D;font:400 .95rem/1.4 "Atkinson",system-ui,sans-serif}
 .map-popup p{margin:.2rem 0}
 .map-popup a{color:#2B1B3D;font-weight:700}
@@ -204,3 +205,9 @@ body:not(.has-place) .favorites .chip{flex:1 1 45%;min-height:3.2rem;font-weight
 .own form input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .own #own-error{color:var(--ink);font-weight:700}
 .own form[hidden]{display:none}
+
+/* Strecke */
+.route{margin:0 0 .9rem}
+.route p{margin:.6rem 0;color:var(--muted);font-size:.95rem}
+.route .hint{font-size:.85rem}
+.route .filters{align-items:end;padding:0}
