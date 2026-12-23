@@ -18,6 +18,7 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_CHARGE_KWH,
     CONF_CONNECTOR,
+    CONF_CONSUMPTION,
     CONF_CURRENT,
     CONF_DATA_URL,
     CONF_LOCATION,
@@ -25,6 +26,7 @@ from .const import (
     CONF_MIN_POWER,
     CONF_OPERATORS,
     CONF_OPERATORS_ENTITY,
+    CONF_OWN_TARIFFS,
     CONF_PRICE_LIMIT,
     CONF_TARIFF,
     CONNECTOR_OPTIONS,
@@ -37,6 +39,17 @@ from .const import (
     MAX_RADIUS_M,
     MIN_POWER_OPTIONS,
     TARIFF_OPTIONS,
+)
+from .pricing import parse_own_tariffs
+
+# Felder, die leer bleiben dürfen
+OPTIONAL_KEYS = (
+    CONF_LOCATION_ENTITY,
+    CONF_OPERATORS_ENTITY,
+    CONF_CHARGE_KWH,
+    CONF_CONSUMPTION,
+    CONF_PRICE_LIMIT,
+    CONF_OWN_TARIFFS,
 )
 
 
@@ -68,6 +81,10 @@ def _search_schema(defaults: dict[str, Any]) -> dict:
             TARIFF_OPTIONS, CONF_TARIFF
         ),
         vol.Optional(
+            CONF_OWN_TARIFFS,
+            description={"suggested_value": defaults.get(CONF_OWN_TARIFFS)},
+        ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+        vol.Optional(
             CONF_CHARGE_KWH,
             description={"suggested_value": defaults.get(CONF_CHARGE_KWH)},
         ): selector.NumberSelector(
@@ -76,6 +93,18 @@ def _search_schema(defaults: dict[str, Any]) -> dict:
                 max=150,
                 step=1,
                 unit_of_measurement="kWh",
+                mode=selector.NumberSelectorMode.BOX,
+            )
+        ),
+        vol.Optional(
+            CONF_CONSUMPTION,
+            description={"suggested_value": defaults.get(CONF_CONSUMPTION)},
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0,
+                max=60,
+                step=0.1,
+                unit_of_measurement="kWh/100 km",
                 mode=selector.NumberSelectorMode.BOX,
             )
         ),
@@ -113,6 +142,12 @@ def _validate(user_input: dict[str, Any]) -> dict[str, str]:
         errors[CONF_LOCATION] = "radius_too_large"
     elif radius < 500:
         errors[CONF_LOCATION] = "radius_too_small"
+    if user_input.get(CONF_CONSUMPTION) and not user_input.get(CONF_CHARGE_KWH):
+        errors[CONF_CHARGE_KWH] = "charge_needed"
+    try:
+        parse_own_tariffs(user_input.get(CONF_OWN_TARIFFS))
+    except ValueError:
+        errors[CONF_OWN_TARIFFS] = "own_tariffs_invalid"
     return errors
 
 
@@ -122,7 +157,7 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     location.setdefault("radius", DEFAULT_RADIUS_M)
     data[CONF_LOCATION] = location
     data[CONF_OPERATORS] = str(data.get(CONF_OPERATORS) or "").strip()
-    for key in (CONF_LOCATION_ENTITY, CONF_OPERATORS_ENTITY, CONF_CHARGE_KWH, CONF_PRICE_LIMIT):
+    for key in OPTIONAL_KEYS:
         if not data.get(key):
             data.pop(key, None)
     return data
@@ -174,12 +209,7 @@ class LadekroneOptionsFlow(OptionsFlow):
             if not errors:
                 data = _clean(user_input)
                 # Geleerte Felder ausdrücklich leeren, sonst gälte der Wert aus der Einrichtung
-                for key in (
-                    CONF_LOCATION_ENTITY,
-                    CONF_OPERATORS_ENTITY,
-                    CONF_CHARGE_KWH,
-                    CONF_PRICE_LIMIT,
-                ):
+                for key in OPTIONAL_KEYS:
                     data.setdefault(key, None)
                 url = str(data.get(CONF_DATA_URL) or "").strip().rstrip("/")
                 # Die Standardquelle nicht festschreiben, damit ein Umzug der Daten

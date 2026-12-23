@@ -311,9 +311,11 @@ def test_webapp_files_carry_the_version(tmp_path: Path) -> None:
     assert f'"./pricing.js?v={version}"' in script
     assert f'"./i18n.js?v={version}"' in script
     assert '"./pricing.js"' not in script
+    # route.js muss dieselbe Datei laden wie app.js, sonst liefe pricing.js doppelt
+    assert f'"./pricing.js?v={version}"' in (app / "route.js").read_text(encoding="utf-8")
     worker = (app / "sw.js").read_text(encoding="utf-8")
     assert f'const VERSION = "{version}"' in worker
-    for name in ("app.css", "app.js", "pricing.js", "i18n.js"):
+    for name in ("app.css", "app.js", "pricing.js", "i18n.js", "route.js"):
         assert f"`{name}?v=${{VERSION}}`" in worker
     # jede Änderung an einer Datei ergibt eine neue Version
     assert len(version) == 12

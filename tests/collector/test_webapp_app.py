@@ -54,6 +54,7 @@ def test_share_url_roundtrip(result: dict) -> None:
         "connector": "ccs",
         "tariff": "subscription",
         "charge": 40,
+        "detour": 18,
     }
 
 
@@ -65,7 +66,7 @@ def test_share_url_omits_defaults_and_own_location_label(result: dict) -> None:
 
 def test_shared_search_is_validated(result: dict) -> None:
     assert result["none"] is None
-    assert result["bad"] == [None, None, None]
+    assert result["bad"] == [None, None, None, None]
     hostile = result["hostile"]
     assert hostile["filters"] == {
         "radius": 10,
@@ -74,6 +75,7 @@ def test_shared_search_is_validated(result: dict) -> None:
         "connector": "any",
         "tariff": "adhoc",
         "charge": 0,
+        "detour": 0,
     }
     assert len(hostile["place"]["label"]) == 80
 
@@ -103,8 +105,38 @@ def test_sorting_by_distance_survives_sharing(result: dict) -> None:
     assert result["nearBack"] == "near"
 
 
+def test_detour_needs_a_charge(result: dict) -> None:
+    assert parse_qs(urlsplit(result["url"]).query)["verbrauch"] == ["18"]
+    assert "verbrauch" not in parse_qs(urlsplit(result["near"]).query)
+    assert result["lonelyDetour"] == 0
+
+
 def test_price_levels_split_the_range_in_thirds(result: dict) -> None:
     # Spanne 0,39 bis 0,79: günstig bis 0,523, teuer ab 0,657
     assert result["levels"] == ["low", "low", "mid", "mid", "high", "high"]
     # zu kleine Spanne, zu wenige Angebote oder keine: keine Einordnung
     assert result["flat"] == [None, None, None]
+
+
+def test_cached_data_is_replaced_soon(result: dict) -> None:
+    requests, at_once, after_a_minute = result["spare"]
+    assert requests == 1  # zwei Suchen zugleich, ein Abruf von meta.json
+    assert at_once == 0.33
+    assert after_a_minute == 0.31
+
+
+def test_place_search(result: dict) -> None:
+    krefeld, koeln = ["47798 Krefeld"], ["Köln"]
+    assert result["search"] == [krefeld, krefeld, krefeld, krefeld, koeln, koeln, [], []]
+
+
+def test_only_changing_prices_are_recalculated(result: dict) -> None:
+    # Grenzen außerhalb der nächsten 24 Stunden ändern nichts, Grenzen darin und Zeitfenster schon
+    assert result["changes"] == [False, False, False, True, True, True]
+
+
+def test_own_tariffs_are_validated(result: dict) -> None:
+    card, everywhere, *invalid = result["tariffs"]
+    assert card == {"name": "Karte", "kwh": 0.39, "networks": ["EnBW", "Aral"], "current": "dc"}
+    assert everywhere == {"name": "A", "kwh": 0.5, "networks": [], "current": "any"}
+    assert invalid == [None] * 5

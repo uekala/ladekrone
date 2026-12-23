@@ -4,6 +4,7 @@
 
 const TZ = "Europe/Berlin";
 const EARTH_RADIUS_KM = 6371.0088;
+const ROAD_FACTOR = 1.3; // Straße gegenüber Luftlinie, wie in pricing.py
 export const STEP_MS = 15 * 60 * 1000;
 export const HORIZON_STEPS = 96; // 24 Stunden in Viertelstunden
 export const TOP_OFFERS = 5;
@@ -64,9 +65,24 @@ function berlinToMs(y, mo, d, h, mi, s, frac) {
 const ISO_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 
+// Dieselben Zeitangaben kommen bei jeder Auswertung tausendfach vor (jede Station, jede
+// Viertelstunde der Vorschau). Einmal gelesen genügt.
+const PARSED_MAX = 50000;
+const parsedDates = new Map();
+
 /** Wie _parse_dt: ISO-Zeitpunkt, ohne Zone als Ortszeit gelesen. */
 export function parseDt(value) {
   if (typeof value !== "string") return null;
+  let parsed = parsedDates.get(value);
+  if (parsed === undefined) {
+    parsed = readDt(value);
+    if (parsedDates.size >= PARSED_MAX) parsedDates.clear();
+    parsedDates.set(value, parsed);
+  }
+  return parsed;
+}
+
+function readDt(value) {
   const m = ISO_RE.exec(value.trim());
   if (!m) return null;
   const [, y, mo, d, h = "0", mi = "0", s = "0", fracRaw = "", zone] = m;
@@ -96,6 +112,9 @@ export function distanceKm(lat1, lon1, lat2, lon2) {
   const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
+
+/** Entfernung einer Station: vom Ort oder, mit Strecke, von ihr (`offKm` aus route.js). */
+const awayKm = (lat, lon, station) => station.offKm ?? distanceKm(lat, lon, station.la, station.lo);
 
 export function tilesForRadius(lat, lon, radiusKm, tileDeg) {
   const dlat = radiusKm / 111.32;
@@ -333,11 +352,20 @@ export function chargeCost(price, kwh, powerKw) {
   return total;
 }
 
-const rankOf = (price, group, filters) =>
-  filters.chargeKwh > 0 ? chargeCost(price, filters.chargeKwh, group.kw) : price.kwh;
+/** Hin- und Rückweg in Straßenkilometern, geschätzt aus der Luftlinie (wie detour_km). */
+const detourKm = (distance) => 2 * distance * ROAD_FACTOR;
 
-/** Sortierwert eines Angebots: Kosten der Ladung, sonst der kWh-Preis. */
-export const offerRank = (offer) => (offer.totalCost != null ? offer.totalCost : offer.price.kwh);
+/** Strom für Hin- und Rückweg zum kWh-Preis der Station (wie detour_cost). */
+const detourCost = (price, distance, consumption) => ((detourKm(distance) * consumption) / 100) * price.kwh;
+
+const rankOf = (price, group, filters, distance) =>
+  filters.chargeKwh > 0
+    ? chargeCost(price, filters.chargeKwh, group.kw) + detourCost(price, distance, filters.consumption)
+    : price.kwh;
+
+/** Sortierwert eines Angebots: Kosten der Ladung samt Umweg, sonst der kWh-Preis. */
+export const offerRank = (offer) =>
+  offer.totalCost != null ? offer.totalCost + (offer.detourCost || 0) : offer.price.kwh;
 
 /** Vorheriger Preis und Datum der Änderung, wenn der Verlauf zum Preis passt (wie last_change). */
 export function lastChange(station, price) {
@@ -375,6 +403,27 @@ function operatorMatches(station, operators) {
   return operators.some((op) => haystack.includes(op.toLowerCase()));
 }
 
+/** Wie _words: nur Buchstaben und Ziffern, mit Leerzeichen an den Rändern. */
+const words = (text) =>
+  ` ${(text.toLowerCase().replace(/ß/g, "ss").match(/[\p{L}\p{N}]+/gu) || []).join(" ")} `;
+
+/** Günstigster eigener Tarif, der an dieser Säule gilt (wie _own_price). */
+function ownPrice(station, group, filters, rank) {
+  let best = null;
+  const stationWords = words([station.o, station.b].filter(Boolean).join(" "));
+  for (const tariff of filters.ownTariffs) {
+    if (tariff.current !== "any" && group.c !== tariff.current) continue;
+    const names = tariff.networks.map(words);
+    if (names.length && !names.some((name) => name.trim() && stationWords.includes(name))) continue;
+    const price = {
+      kwh: tariff.kwh, updated: null, minuteFee: null, minuteFeeFrom: null, minuteFeeCap: null, sessionFee: null,
+      tariff: "own", tariffName: tariff.name,
+    };
+    if (best === null || rank(price) < rank(best)) best = price;
+  }
+  return best;
+}
+
 export function normalizeFilters(filters = {}) {
   return {
     minPowerKw: filters.minPowerKw || 0,
@@ -383,6 +432,8 @@ export function normalizeFilters(filters = {}) {
     operators: filters.operators || [],
     tariff: filters.tariff || "adhoc",
     chargeKwh: Number(filters.chargeKwh) > 0 ? Number(filters.chargeKwh) : 0,
+    consumption: Number(filters.consumption) > 0 ? Number(filters.consumption) : 0,
+    ownTariffs: filters.ownTariffs || [], // [{name, kwh, networks, current}]
   };
 }
 
@@ -408,12 +459,20 @@ export function bestOffer(station, lat, lon, filters, local) {
   if (!operatorMatches(station, filters.operators)) return null;
   const prefer = TARIFF_POLICY[filters.tariff] || null;
   const state = station.bl ?? null;
+  if (!validityMatches(station.oh, local, state)) return null; // gerade geschlossen
+  const distance = awayKm(lat, lon, station);
   let best = null;
   for (const group of station.g || []) {
     if (!groupMatches(group, filters)) continue;
-    const rank = (candidate) => rankOf(candidate, group, filters);
+    const rank = (candidate) => rankOf(candidate, group, filters, distance);
     let price = prefer ? bestRate(station.x || [], group.x, local, state, prefer, rank) : null;
     if (price === null) price = bestRate(station.r || [], group.r, local, state, null, rank);
+    let adhoc = null;
+    const own = filters.ownTariffs.length ? ownPrice(station, group, filters, rank) : null;
+    if (own !== null && (price === null || rank(own) < rank(price))) {
+      adhoc = price !== null && price.tariff === "adHoc" ? price.kwh : null;
+      price = own;
+    }
     if (price === null) continue;
     const value = rank(price);
     if (
@@ -421,11 +480,13 @@ export function bestOffer(station, lat, lon, filters, local) {
       value < best.value ||
       (value === best.value && (group.kw || 0) > (best.group.kw || 0))
     ) {
-      best = { price, group, value };
+      best = { price, group, value, adhoc };
     }
   }
   if (best === null) return null;
-  const { price, group, value } = best;
+  const { price, group, adhoc } = best;
+  const withCost = filters.chargeKwh > 0;
+  const withDetour = withCost && filters.consumption > 0;
   const [previousPrice, priceSince] = lastChange(station, price);
   return {
     stationId: station.id,
@@ -433,7 +494,8 @@ export function bestOffer(station, lat, lon, filters, local) {
     address: station.a || null,
     latitude: station.la,
     longitude: station.lo,
-    distanceKm: distanceKm(lat, lon, station.la, station.lo),
+    distanceKm: distance,
+    atKm: station.atKm ?? null, // Kilometer ab Start, nur mit Strecke
     price,
     powerKw: group.kw ?? null,
     current: group.c ?? null,
@@ -442,9 +504,13 @@ export function bestOffer(station, lat, lon, filters, local) {
     until: null,
     nextPrice: null,
     chargeKwh: filters.chargeKwh,
-    totalCost: filters.chargeKwh > 0 ? value : null,
+    totalCost: withCost ? chargeCost(price, filters.chargeKwh, group.kw) : null,
+    detourKm: withDetour ? detourKm(distance) : null,
+    detourCost: withDetour ? detourCost(price, distance, filters.consumption) : null,
+    adhocKwh: adhoc,
     previousPrice,
     priceSince,
+    limitedHours: Boolean(station.oh),
     merged: 1,
   };
 }
@@ -461,7 +527,7 @@ function safe(fn) {
 
 export function stationsInRadius(stations, lat, lon, radiusKm) {
   return stations.filter((s) => {
-    const d = safe(() => distanceKm(lat, lon, s.la, s.lo));
+    const d = safe(() => awayKm(lat, lon, s));
     return d !== undefined && d <= radiusKm;
   });
 }
@@ -477,7 +543,7 @@ export function findOffers(stations, lat, lon, radiusKm, filters, nowMs) {
   const local = localTime(nowMs);
   const offers = [];
   for (const station of stations) {
-    if (!(distanceKm(lat, lon, station.la, station.lo) <= radiusKm)) continue;
+    if (!(awayKm(lat, lon, station) <= radiusKm)) continue;
     const offer = safe(() => bestOffer(station, lat, lon, filters, local));
     if (offer) offers.push(offer);
   }
@@ -499,7 +565,8 @@ function siteKey(offer) {
     place,
     offer.current,
     offer.price.tariff,
-    round4(offerRank(offer)),
+    // ohne Umweg: Säulen eines Standorts liegen ein paar Meter auseinander
+    round4(offer.totalCost ?? offer.price.kwh),
     round4(offer.price.kwh),
   ]);
 }
@@ -527,7 +594,7 @@ export function mergeSites(offers) {
 export function countStations(stations, lat, lon, radiusKm, filters) {
   let total = 0;
   for (const station of stations) {
-    if (!(distanceKm(lat, lon, station.la, station.lo) <= radiusKm)) continue;
+    if (!(awayKm(lat, lon, station) <= radiusKm)) continue;
     if (operatorMatches(station, filters.operators) && (station.g || []).some((g) => groupMatches(g, filters))) {
       total += 1;
     }
@@ -542,8 +609,28 @@ export function countStations(stations, lat, lon, radiusKm, filters) {
 const hasTime = (w) => Boolean(w && (filled(w.in) || filled(w.ex) || w.s || w.e));
 
 export function isTimeDependent(station) {
+  if (hasTime(station.oh)) return true;
   const rates = [...(station.r || []), ...(station.x || [])];
   return rates.some((rate) => hasTime(rate.w) || (rate.p || []).some((c) => hasTime(c.w)));
+}
+
+/**
+ * Kann sich der Preis der Station nach `from` bis einschließlich `to` überhaupt ändern?
+ * Viele Tarife tragen nur Beginn und Ende ihrer Gültigkeit, oft über Jahre. Liegt keine
+ * dieser Grenzen im Zeitraum, bleibt der Preis gleich, und die Vorschau muss die Station
+ * nicht für jede Viertelstunde neu rechnen.
+ */
+export function changesBetween(station, from, to) {
+  const changes = (w) => {
+    if (!w) return false;
+    if (filled(w.in) || filled(w.ex)) return true;
+    const start = parseDt(w.s);
+    const end = parseDt(w.e);
+    return (start !== null && start > from && start <= to) || (end !== null && end >= from && end < to);
+  };
+  if (changes(station.oh)) return true;
+  const rates = [...(station.r || []), ...(station.x || [])];
+  return rates.some((rate) => changes(rate.w) || (rate.p || []).some((c) => changes(c.w)));
 }
 
 /** Viertelstunden ab der nächsten vollen Viertelstunde, wie future_steps. */
@@ -568,10 +655,11 @@ export function nextChange(station, lat, lon, filters, currentKwh, locals) {
   return [null, null];
 }
 
-export function annotateChanges(offers, byId, lat, lon, filters, locals) {
+export function annotateChanges(offers, byId, lat, lon, filters, nowMs, locals) {
+  const last = locals.length ? locals[locals.length - 1].t : nowMs;
   for (const offer of offers) {
     const station = byId.get(offer.stationId);
-    if (!station || !isTimeDependent(station)) continue;
+    if (!station || !changesBetween(station, nowMs, last)) continue;
     [offer.until, offer.nextPrice] = nextChange(station, lat, lon, filters, offer.price.kwh, locals);
   }
 }
@@ -579,9 +667,12 @@ export function annotateChanges(offers, byId, lat, lon, filters, locals) {
 export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals) {
   let best = current;
   let start = nowMs;
+  const last = locals.length ? locals[locals.length - 1].t : nowMs;
   const dependent = nearby.filter(isTimeDependent);
-  for (const local of locals) {
-    for (const station of dependent) {
+  const changing = new Set(dependent.filter((s) => changesBetween(s, nowMs, last)));
+  for (const [step, local] of locals.entries()) {
+    // Unveränderliche Preise einmal ansehen, danach nur noch die wechselnden
+    for (const station of step === 0 ? dependent : changing) {
       const offer = safe(() => bestOffer(station, lat, lon, filters, local));
       if (!offer || isStale(offer.price, nowMs)) continue;
       if (best === null || offerRank(offer) < offerRank(best) - 1e-9) {
@@ -593,21 +684,29 @@ export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals)
   if (best === null) return null;
   const station = nearby.find((s) => s.id === best.stationId);
   let end = null;
-  if (station && isTimeDependent(station)) {
+  if (station && changing.has(station)) {
     [end] = nextChange(station, lat, lon, filters, best.price.kwh, locals.filter((l) => l.t > start));
   }
   return { offer: best, start, end };
 }
 
-/** Alles für eine Anzeige: Angebote (Top 5 mit Zeitfenster), Vorschau, Anzahl. */
-export function evaluate(stations, lat, lon, radiusKm, rawFilters, nowMs, annotate = TOP_OFFERS) {
+// Mit Strecke zählt die Reihenfolge auf der Fahrt.
+const byDistance = (a, b) => (a.atKm ?? a.distanceKm) - (b.atKm ?? b.distanceKm);
+
+/**
+ * Alles für eine Anzeige: Angebote (die ersten `annotate` mit Zeitfenster), Vorschau, Anzahl.
+ * `nearest`: dieselben Angebote zusätzlich nach Entfernung; das Zeitfenster bekommen dann
+ * die nächsten statt der günstigsten.
+ */
+export function evaluate(stations, lat, lon, radiusKm, rawFilters, nowMs, annotate = TOP_OFFERS, near = false) {
   const filters = normalizeFilters(rawFilters);
   const nearby = stationsInRadius(stations, lat, lon, radiusKm);
   const offers = mergeSites(findOffers(nearby, lat, lon, radiusKm, filters, nowMs));
   const locals = stepLocals(futureSteps(nowMs));
   const byId = new Map(nearby.filter((s) => "id" in s).map((s) => [s.id, s]));
-  annotateChanges(offers.slice(0, annotate), byId, lat, lon, filters, locals);
+  const nearest = near ? [...offers].sort(byDistance) : null;
+  annotateChanges((nearest || offers).slice(0, annotate), byId, lat, lon, filters, nowMs, locals);
   const outlook = cheapestAhead(nearby, offers[0] || null, lat, lon, filters, nowMs, locals);
   const count = countStations(nearby, lat, lon, radiusKm, filters);
-  return { offers, outlook, count };
+  return { offers, nearest, outlook, count };
 }

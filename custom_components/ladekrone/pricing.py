@@ -21,6 +21,8 @@ from .holidays import holiday_name, is_special_day
 
 LOCAL_TZ = ZoneInfo("Europe/Berlin")
 EARTH_RADIUS_KM = 6371.0088
+# Straßen sind im Schnitt etwa 30 % länger als die Luftlinie
+ROAD_FACTOR = 1.3
 STEP = timedelta(minutes=15)
 HORIZON = timedelta(hours=24)
 
@@ -35,6 +37,47 @@ TARIFF_POLICIES = {
     "contract": "contract",
     "subscription": "subscription",
 }
+
+
+# ``tariff`` eines Angebots, bei dem ein eigener Tarif gilt
+OWN_TARIFF = "own"
+MAX_OWN_PRICE = 2.0
+
+
+@dataclass(frozen=True)
+class OwnTariff:
+    """Tarif einer eigenen Ladekarte oder eines Abos, vom Nutzer eingetragen."""
+
+    name: str
+    kwh: float
+    networks: tuple[str, ...] = ()  # leer = alle Ladenetze
+    current: str = "any"  # any | ac | dc
+
+
+def parse_own_tariffs(text: str | None) -> tuple[OwnTariff, ...]:
+    """Liest Tarife aus Zeilen der Form ``Name; Preis; Ladenetze; Stromart``.
+
+    Ladenetze stehen mit Komma getrennt; ``alle`` oder nichts heißt überall. Die
+    Stromart (AC oder DC) darf fehlen. Unlesbare Zeilen lösen ``ValueError`` aus.
+    """
+    tariffs: list[OwnTariff] = []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        name, *rest = [part.strip() for part in line.split(";")]
+        if not name or not 1 <= len(rest) <= 3:
+            raise ValueError(line)
+        price = float(rest[0].replace("€", "").replace(",", ".").strip())
+        if not 0 < price <= MAX_OWN_PRICE:
+            raise ValueError(line)
+        names = tuple(n.strip() for n in (rest[1] if len(rest) > 1 else "").split(",") if n.strip())
+        if any(n.casefold() in ("alle", "all") for n in names):
+            names = ()
+        current = rest[2].casefold() if len(rest) > 2 and rest[2] else "any"
+        if current not in ("any", "ac", "dc"):
+            raise ValueError(line)
+        tariffs.append(OwnTariff(name, price, names, current))
+    return tuple(tariffs)
 
 
 @dataclass(frozen=True)
@@ -55,6 +98,11 @@ class Filters:
     # Größe einer typischen Ladung in kWh. Größer 0: Rangfolge nach den Kosten
     # dieser Ladung (Energie, Startgebühr, Zeitgebühr) statt nach dem kWh-Preis.
     charge_kwh: float = 0
+    # Verbrauch in kWh/100 km. Größer 0 (und mit charge_kwh): Auch der Strom für
+    # Hin- und Rückweg zählt, siehe detour_cost.
+    consumption: float = 0
+    # Eigene Tarife: Wo einer gilt und günstiger ist, ersetzt er den gemeldeten Preis.
+    own_tariffs: tuple[OwnTariff, ...] = ()
 
 
 @dataclass
@@ -90,16 +138,25 @@ class Offer:
     next_price: float | None = None
     charge_kwh: float = 0
     total_cost: float | None = None
+    # Strom für Hin- und Rückweg, geschätzt; nur mit Filters.consumption
+    detour_km: float | None = None
+    detour_cost: float | None = None
+    # Gilt ein eigener Tarif: der Ad-hoc-Preis je kWh an derselben Säule, wenn bekannt
+    adhoc_kwh: float | None = None
     # Letzte Preisänderung laut Verlauf des Datensammlers
     previous_price: float | None = None
     price_since: str | None = None
+    # Die Station meldet eingeschränkte Öffnungszeiten (und ist gerade offen)
+    limited_hours: bool = False
     # So viele gemeldete Stationen desselben Standorts stecken in diesem Angebot
     merged: int = 1
 
     @property
     def rank(self) -> float:
-        """Sortierwert: Kosten der Ladung, sonst der kWh-Preis."""
-        return self.total_cost if self.total_cost is not None else self.price.kwh
+        """Sortierwert: Kosten der Ladung samt Umweg, sonst der kWh-Preis."""
+        if self.total_cost is None:
+            return self.price.kwh
+        return self.total_cost + (self.detour_cost or 0)
 
     def as_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -123,6 +180,11 @@ class Offer:
             data["charge_kwh"] = self.charge_kwh
             data["total_cost"] = round(self.total_cost, 2)
             data["effective_price"] = round(self.total_cost / self.charge_kwh, 3)
+        if self.detour_cost is not None and self.detour_km is not None:
+            data["detour_km"] = round(self.detour_km, 1)
+            data["detour_cost"] = round(self.detour_cost, 2)
+        if self.limited_hours:
+            data["limited_hours"] = True
         if self.merged > 1:
             data["stations"] = self.merged
         if self.previous_price is not None:
@@ -131,6 +193,8 @@ class Offer:
         data["tariff"] = self.price.tariff
         if self.price.tariff_name:
             data["tariff_name"] = self.price.tariff_name
+        if self.adhoc_kwh is not None:
+            data["adhoc_price"] = round(self.adhoc_kwh, 2)
         if self.until is not None:
             data["until"] = self.until
             data["next_price"] = round(self.next_price, 2) if self.next_price is not None else None
@@ -358,9 +422,20 @@ def last_change(station: dict, price: Price) -> tuple[float | None, str | None]:
         return None, None
 
 
-def _rank(price: Price, group: dict, filters: Filters) -> float:
+def detour_km(distance: float) -> float:
+    """Hin- und Rückweg in Straßenkilometern, geschätzt aus der Luftlinie."""
+    return 2 * distance * ROAD_FACTOR
+
+
+def detour_cost(price: Price, distance: float, consumption: float) -> float:
+    """Strom für Hin- und Rückweg zum kWh-Preis der Station: Dort wird er nachgeladen."""
+    return detour_km(distance) * consumption / 100 * price.kwh
+
+
+def _rank(price: Price, group: dict, filters: Filters, distance: float) -> float:
     if filters.charge_kwh > 0:
-        return charge_cost(price, filters.charge_kwh, group.get("kw"))
+        cost = charge_cost(price, filters.charge_kwh, group.get("kw"))
+        return cost + detour_cost(price, distance, filters.consumption)
     return price.kwh
 
 
@@ -466,26 +541,52 @@ def _best_indexed(
     return best
 
 
+def _own_price(
+    station: dict, group: dict, filters: Filters, rank: Callable[[Price], float]
+) -> Price | None:
+    """Günstigster eigener Tarif, der an dieser Säule gilt.
+
+    Ladenetze werden als ganze Wörter verglichen, damit „EWE“ nicht auch „Gewerbe“ trifft.
+    Gebühren kennt ein eigener Tarif nicht.
+    """
+    best: Price | None = None
+    station_words = _words(" ".join(filter(None, (station.get("o"), station.get("b")))))
+    for tariff in filters.own_tariffs:
+        if tariff.current != "any" and group.get("c") != tariff.current:
+            continue
+        names = [_words(name) for name in tariff.networks]
+        if names and not any(words.strip() and words in station_words for words in names):
+            continue
+        price = Price(kwh=tariff.kwh, tariff=OWN_TARIFF, tariff_name=tariff.name)
+        if best is None or rank(price) < rank(best):
+            best = price
+    return best
+
+
 def best_offer(
     station: dict, lat: float, lon: float, filters: Filters, local: datetime
 ) -> Offer | None:
-    """Günstigstes passendes Angebot einer Station oder None.
+    """Günstigstes passendes Angebot einer gerade offenen Station oder None.
 
     Ist ein Zusatztarif gewählt und der Betreiber hat ihn veröffentlicht, gilt der.
     Sonst der Ad-hoc-Preis; das Angebot ist dann mit ``tariff`` ``adHoc`` markiert.
+    Ein eigener Tarif gilt, wo er günstiger ist oder die Station keinen Preis meldet.
     """
     if not _operator_matches(station, filters):
         return None
     prefer = TARIFF_POLICIES.get(filters.tariff)
     state = station.get("bl")
-    best: tuple[Price, dict, float] | None = None
+    if not validity_matches(station.get("oh"), local, state):
+        return None  # gerade geschlossen
+    distance = distance_km(lat, lon, station["la"], station["lo"])
+    best: tuple[Price, dict, float, float | None] | None = None
     for group in station.get("g", []):
         if not _group_matches(group, filters):
             continue
         price = None
 
         def rank(candidate: Price, group: dict = group) -> float:
-            return _rank(candidate, group, filters)
+            return _rank(candidate, group, filters, distance)
 
         if prefer:
             price = _best_indexed(
@@ -495,6 +596,11 @@ def best_offer(
             price = _best_indexed(
                 station.get("r") or [], group.get("r") or [], local, state, None, rank
             )
+        adhoc = None
+        own = _own_price(station, group, filters, rank) if filters.own_tariffs else None
+        if own is not None and (price is None or rank(own) < rank(price)):
+            adhoc = price.kwh if price is not None and price.tariff == "adHoc" else None
+            price = own
         if price is None:
             continue
         value = rank(price)
@@ -503,10 +609,12 @@ def best_offer(
             or value < best[2]
             or (value == best[2] and (group.get("kw") or 0) > (best[1].get("kw") or 0))
         ):
-            best = (price, group, value)
+            best = (price, group, value, adhoc)
     if best is None:
         return None
-    price, group, value = best
+    price, group, _value, adhoc = best
+    with_cost = filters.charge_kwh > 0
+    with_detour = with_cost and filters.consumption > 0
     previous, since = last_change(station, price)
     return Offer(
         station_id=station["id"],
@@ -514,16 +622,20 @@ def best_offer(
         address=station.get("a"),
         latitude=station["la"],
         longitude=station["lo"],
-        distance_km=distance_km(lat, lon, station["la"], station["lo"]),
+        distance_km=distance,
         price=price,
         power_kw=group.get("kw"),
         current=group.get("c"),
         connectors=list(group.get("k", [])),
         points=group.get("n", 0),
         charge_kwh=filters.charge_kwh,
-        total_cost=value if filters.charge_kwh > 0 else None,
+        total_cost=charge_cost(price, filters.charge_kwh, group.get("kw")) if with_cost else None,
+        detour_km=detour_km(distance) if with_detour else None,
+        detour_cost=detour_cost(price, distance, filters.consumption) if with_detour else None,
+        adhoc_kwh=adhoc,
         previous_price=previous,
         price_since=since,
+        limited_hours=bool(station.get("oh")),
     )
 
 
@@ -572,7 +684,8 @@ def _site_key(offer: Offer) -> tuple:
         place,
         offer.current,
         offer.price.tariff,
-        round(offer.rank, 4),
+        # ohne Umweg: Säulen eines Standorts liegen ein paar Meter auseinander
+        round(offer.price.kwh if offer.total_cost is None else offer.total_cost, 4),
         round(offer.price.kwh, 4),
     )
 
@@ -647,7 +760,9 @@ def _has_time(validity: dict | None) -> bool:
 
 
 def is_time_dependent(station: dict) -> bool:
-    """True, wenn sich der Preis einer Station mit der Zeit ändern kann."""
+    """True, wenn sich der Preis einer Station mit der Zeit ändern kann oder sie schließt."""
+    if _has_time(station.get("oh")):
+        return True
     for rate in [*(station.get("r") or []), *(station.get("x") or [])]:
         if _has_time(rate.get("w")):
             return True
@@ -684,7 +799,8 @@ def next_change(
 ) -> tuple[datetime | None, float | None]:
     """Erster Zeitpunkt, an dem sich der Preis ändert, und der neue Preis.
 
-    Ein neuer Preis None heißt: Ab dann gibt es dort keinen Ad-hoc-Preis mehr.
+    Ein neuer Preis None heißt: Ab dann gibt es dort keinen Ad-hoc-Preis mehr, oder
+    die Station schließt.
     """
     for when in steps:
         offer = _price_at(station, lat, lon, filters, when)

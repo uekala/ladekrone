@@ -1,5 +1,6 @@
 import { evaluate, localTime, tilesForRadius, distanceKm, offerRank, PRICE_STALE_MS } from "./pricing.js";
 import { TEXT, pickLang } from "./i18n.js";
+import { parseRoute, routeRequest, stationsAlong, tilesAlong } from "./route.js";
 
 const DATA = "../v1/";
 const SHOWN = 30; // so viele Stationen höchstens in der Liste
@@ -41,6 +42,14 @@ const dateShort = new Intl.DateTimeFormat(T.locale, {
 // Bleibt die App lange offen (installiert im Hintergrund), soll ein neuer Datenstand
 // des Sammlers trotzdem ankommen: meta.json höchstens so lange wiederverwenden.
 const META_MAX_AGE_MS = 15 * 60 * 1000;
+// Kam statt frischer Daten nur der Zwischenspeicher: nach dieser Zeit neu versuchen.
+const RETRY_MS = 60 * 1000;
+// Danach gilt ein Abruf als gescheitert, statt ewig „wird geladen“ zu zeigen.
+const LOAD_TIMEOUT_MS = 25 * 1000;
+// Eigener Standort: beim Zurückkehren neu bestimmen, wenn er älter ist als das …
+const GPS_MAX_AGE_MS = 2 * 60 * 1000;
+// … und die Anzeige nur bei einer nennenswerten Bewegung neu aufbauen.
+const GPS_MOVED_KM = 0.3;
 const CONNECTORS = { ccs: "CCS", type2: T.type2, chademo: "CHAdeMO" };
 
 // ---------------------------------------------------------------------------
@@ -51,9 +60,13 @@ const CONNECTORS = { ccs: "CCS", type2: T.type2, chademo: "CHAdeMO" };
 const state = {
   meta: null,
   metaFetched: 0,
-  tiles: new Map(),
+  tiles: new Map(), // Kachel → {stations, retryAt}
   place: null, // {lat, lon, label, gps}
-  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, ...store.get("filters", {}) },
+  shown: null, // Ort oder Strecke, zu der die Ergebnisse auf der Seite gehören
+  located: 0, // wann der eigene Standort zuletzt bestimmt wurde
+  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0, corridor: 5, ...store.get("filters", {}) },
+  route: null, // Strecke ab state.place: {to, line, at, km, minutes}
+  section: 0, // Abschnitt der Strecke, 0 = ganze Strecke, sonst je 100 km
   quarter: null,
   offline: false,
   check: null, // Preise für den Tarif-Vergleich des Gewinners
@@ -90,8 +103,14 @@ function routeUrl(lat, lon) {
     : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
 }
 
+/** Lage einer Station: Entfernung oder, mit Strecke, Kilometer ab Start und Abstand. */
+const whereText = (offer) =>
+  offer.atKm === null
+    ? T.away(one.format(offer.distanceKm))
+    : T.onRoute(whole.format(Math.round(offer.atKm)), one.format(offer.distanceKm));
+
 function facts(offer) {
-  const items = [T.away(one.format(offer.distanceKm))];
+  const items = [whereText(offer)];
   if (offer.powerKw) items.push(`${whole.format(Math.round(offer.powerKw))} kW`);
   const plugs = offer.connectors.map((k) => CONNECTORS[k] || k).join(", ");
   const kind = [offer.current ? offer.current.toUpperCase() : "", plugs].filter(Boolean).join(" ");
@@ -115,8 +134,20 @@ function feeText(price) {
 
 function untilText(offer) {
   if (!offer.until) return "";
+  if (offer.nextPrice === null && offer.limitedHours) return T.openUntil(when(offer.until));
   if (offer.nextPrice === null) return T.untilNone(when(offer.until));
   return T.untilNext(when(offer.until), euro.format(offer.nextPrice));
+}
+
+// Zuletzt gesetzter Inhalt je Element. Unveränderte Bereiche bleiben unangetastet: Sonst
+// klappten bei jeder Aktualisierung offene Stationen zu und Eingabefelder verlören den Fokus.
+const lastHtml = new WeakMap();
+function setHtml(el, html) {
+  if (lastHtml.get(el) === html) return;
+  const open = new Set([...el.querySelectorAll("details[open]")].map((d) => d.dataset.id));
+  el.innerHTML = html;
+  lastHtml.set(el, html);
+  if (open.size) for (const d of el.querySelectorAll("details")) d.open = open.has(d.dataset.id);
 }
 
 function note(text, kind = "", retry = null) {
@@ -140,47 +171,77 @@ function note(text, kind = "", retry = null) {
 // ---------------------------------------------------------------------------
 
 async function getJson(path) {
-  const response = await fetch(DATA + path);
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  if (response.headers.get("x-ladekrone-cache") === "1") state.offline = true;
-  return response.json();
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+  try {
+    // no-cache: beim Server nachfragen, statt bis zu 10 Minuten alte Dateien aus dem
+    // HTTP-Cache zu nehmen. Sonst träfe eine neue meta.json auf alte Kacheln.
+    const response = await fetch(DATA + path, { cache: "no-cache", signal: abort.signal });
+    if (!response.ok) throw new Error(`${path}: ${response.status}`);
+    const cached = response.headers.get("x-ladekrone-cache") === "1";
+    if (cached) state.offline = true;
+    return { data: await response.json(), cached };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-async function loadMeta() {
-  if (state.meta && Date.now() - state.metaFetched < META_MAX_AGE_MS) return state.meta;
-  let meta;
+let metaPromise = null;
+function loadMeta() {
+  if (state.meta && Date.now() - state.metaFetched < META_MAX_AGE_MS) return Promise.resolve(state.meta);
+  // Start und erste Suche fragen gleichzeitig: ein gemeinsamer Abruf genügt.
+  metaPromise ??= fetchMeta().finally(() => {
+    metaPromise = null;
+  });
+  return metaPromise;
+}
+
+async function fetchMeta() {
+  const retrySoon = () => Date.now() - META_MAX_AGE_MS + RETRY_MS;
+  let result;
   try {
-    meta = await getJson("meta.json");
+    result = await getJson("meta.json");
   } catch (error) {
-    if (state.meta) return state.meta; // ohne Netz mit dem bisherigen Stand weiter
-    throw error;
+    if (!state.meta) throw error;
+    state.metaFetched = retrySoon();
+    return state.meta; // ohne Netz mit dem bisherigen Stand weiter
   }
-  // Neuer Datenstand: geladene Kacheln verwerfen, sonst blieben alte Preise stehen.
-  if (state.meta && state.meta.generated !== meta.generated) state.tiles.clear();
+  const meta = result.data;
+  // Neuer Datenstand: geladene Kacheln verwerfen, sonst blieben alte Preise stehen. Eine neue
+  // Map statt clear(), damit ein noch laufender Abruf nichts Altes hineinschreibt.
+  if (state.meta && state.meta.generated !== meta.generated) state.tiles = new Map();
   meta.tileSet = new Set(meta.tiles);
   state.meta = meta;
-  state.metaFetched = Date.now();
+  state.metaFetched = result.cached ? retrySoon() : Date.now();
   $("stand").textContent = T.stand(dateLong.format(new Date(meta.generated)));
   return meta;
 }
 
 export async function loadTiles(lat, lon, radius) {
+  return loadKeys((tileDeg) => tilesForRadius(lat, lon, radius, tileDeg));
+}
+
+async function loadKeys(select) {
   const meta = await loadMeta();
-  const keys = tilesForRadius(lat, lon, radius, meta.tile_deg).filter((k) => meta.tileSet.has(k));
-  const missing = keys.filter((k) => !state.tiles.has(k));
+  const keys = select(meta.tile_deg).filter((k) => meta.tileSet.has(k));
+  const tiles = state.tiles;
+  const now = Date.now();
+  const missing = keys.filter((k) => !tiles.has(k) || tiles.get(k).retryAt <= now);
   const results = await Promise.allSettled(missing.map((k) => getJson(`tiles/${k}.json`)));
   let failed = 0;
   results.forEach((result, i) => {
-    if (result.status === "fulfilled") state.tiles.set(missing[i], result.value.stations || []);
-    else failed += 1;
+    if (result.status === "fulfilled") {
+      const { data, cached } = result.value;
+      tiles.set(missing[i], { stations: data.stations || [], retryAt: cached ? Date.now() + RETRY_MS : Infinity });
+    } else if (!tiles.has(missing[i])) failed += 1;
   });
-  return { stations: keys.flatMap((k) => state.tiles.get(k) || []), failed };
+  return { stations: keys.flatMap((k) => tiles.get(k)?.stations || []), failed };
 }
 
 // Ortsverzeichnis für Suche und "In der Nähe von …"
 let placesPromise = null;
 function loadPlaces() {
-  placesPromise ??= getJson("places.json").then(({ places }) => buildPlaceIndex(places)).catch(() => {
+  placesPromise ??= getJson("places.json").then(({ data }) => buildPlaceIndex(data.places)).catch(() => {
     placesPromise = null;
     return null;
   });
@@ -192,7 +253,7 @@ const foldUmlaut = (s) =>
   s.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
     .normalize("NFD").replace(/[̀-ͯ]/g, "");
 
-function buildPlaceIndex(rows) {
+export function buildPlaceIndex(rows) {
   const postcodes = rows.map(([plz, city, lat, lon, n]) => ({ plz, city, lat, lon, n }));
   // Gleichnamige Orte zusammenfassen, solange sie nah beieinander liegen (Berlin hat viele PLZ).
   const byName = new Map();
@@ -225,12 +286,14 @@ function buildPlaceIndex(rows) {
   return { postcodes, cities };
 }
 
-function searchPlaces(index, query) {
+export function searchPlaces(index, query) {
   const q = query.trim();
   if (!q) return [];
-  if (/^\d+$/.test(q)) {
+  // „47798“, aber auch „47798 Krefeld“ oder „D-47798“
+  const plz = /^(?:D[\s-]*)?(\d{1,5})(?!\d)/i.exec(q)?.[1];
+  if (plz) {
     return index.postcodes
-      .filter((p) => p.plz.startsWith(q))
+      .filter((p) => p.plz.startsWith(plz))
       .slice(0, 8)
       .map((p) => ({ label: `${p.plz} ${p.city}`, hint: "", lat: p.lat, lon: p.lon }));
   }
@@ -263,7 +326,10 @@ function oldPriceDate(price) {
 
 function totalText(offer, short = false) {
   if (offer.totalCost == null || !offer.chargeKwh) return "";
-  return (short ? T.totalShort : T.total)(whole.format(offer.chargeKwh), euro.format(offer.totalCost));
+  const total = (short ? T.totalShort : T.total)(whole.format(offer.chargeKwh), euro.format(offer.totalCost));
+  if (offer.detourCost == null) return total;
+  const cost = euro.format(offer.detourCost);
+  return short ? `${total} · ${T.detourShort(cost)}` : `${total}, ${T.detour(cost, one.format(offer.detourKm))}`;
 }
 
 function trendText(offer) {
@@ -299,8 +365,13 @@ function renderTariffCheck(offer, adhoc) {
   </aside>`;
 }
 
+const adhocText = (offer) => (offer.adhocKwh == null ? "" : euro.format(offer.adhocKwh));
+
 function priceNote(offer) {
   const kind = offer.price.tariff;
+  if (kind === "own") {
+    return `<p class="price-note"><strong>${esc(offer.price.tariffName)}</strong>${esc(T.ownNote(adhocText(offer)))}</p>`;
+  }
   if (kind && kind !== "adHoc") {
     const label = offer.price.tariffName || { contract: T.contract, subscription: T.subscription }[kind] || kind;
     return `<p class="price-note"><strong>${esc(label)}</strong>${esc(T.tariffNote)}</p>`;
@@ -312,7 +383,7 @@ function renderWinner(offer, near = false) {
   const { street, city } = splitAddress(offer.address);
   const fees = feeText(offer.price);
   return `<article class="winner" aria-labelledby="winner-price">
-    <p class="label"><img src="icons/icon-192.png" alt="">${esc(near ? T.nearest : T.cheapestNow)}</p>
+    <p class="label"><img src="icons/icon-192.png" alt="">${esc(near ? (state.route ? T.firstOnRoute : T.nearest) : state.route ? T.cheapestRoute : T.cheapestNow)}</p>
     <p class="price" id="winner-price"><span class="num">${euro.format(offer.price.kwh)}</span><span class="unit">€/kWh</span></p>
     ${totalText(offer) ? `<p class="total">${esc(totalText(offer))}</p>` : ""}
     ${priceNote(offer)}
@@ -363,16 +434,17 @@ function renderList(offers, level = () => null) {
   const rows = offers.map((o) => {
     const { street, city } = splitAddress(o.address);
     const fees = feeText(o.price);
-    const head = [`${one.format(o.distanceKm)} km`, o.powerKw ? `${whole.format(Math.round(o.powerKw))} kW` : "", o.current.toUpperCase()]
+    const head = [o.atKm === null ? `${one.format(o.distanceKm)} km` : whereText(o), o.powerKw ? `${whole.format(Math.round(o.powerKw))} kW` : "", o.current.toUpperCase()]
       .filter(Boolean)
       .join(" · ");
     const where = [street, city].filter(Boolean).join(", ");
-    return `<li><details>
+    return `<li><details data-id="${esc(o.stationId)}">
       <summary>
         <span class="op">${esc(o.operator || T.unknownNetwork)}</span>
         <span class="p">${levelDot(level(o.price.kwh))}${euro.format(o.price.kwh)}<small>€/kWh</small></span>
         <span class="sub">${esc(head)}</span>
         ${where ? `<span class="sub addr">${esc(where)}</span>` : ""}
+        ${o.price.tariff === "own" ? `<span class="change">${esc(T.ownShort(o.price.tariffName, adhocText(o)))}</span>` : ""}
         ${o.until ? `<span class="change">${esc(untilText(o))}</span>` : ""}
         ${oldPriceDate(o.price) ? `<span class="change old">${esc(T.oldShort(oldPriceDate(o.price)))}</span>` : ""}
         ${totalText(o, true) ? `<span class="change old">${esc(totalText(o, true))}</span>` : ""}
@@ -391,10 +463,10 @@ function renderList(offers, level = () => null) {
 
 function renderEmpty(count) {
   const radius = state.filters.radius;
-  const text = count
-    ? T.emptyNoPrice(radius, whole.format(count))
-    : T.emptyNone(radius);
-  const bigger = [5, 10, 25, 50].find((r) => r > radius);
+  const text = state.route
+    ? count ? T.emptyRouteNoPrice(whole.format(count)) : T.emptyRoute
+    : count ? T.emptyNoPrice(radius, whole.format(count)) : T.emptyNone(radius);
+  const bigger = state.route ? null : [5, 10, 25, 50].find((r) => r > radius);
   const f = state.filters;
   const filtered = f.power > 0 || f.operator || f.connector !== "any";
   return `<div class="empty"><p>${esc(text)}</p><div class="actions">${
@@ -413,8 +485,10 @@ function updateOperatorOptions(stations) {
   const chosen = state.filters.operator;
   if (chosen && !names.includes(chosen)) names.unshift(chosen);
   names.sort((a, b) => a.localeCompare(b, lang));
-  select.innerHTML =
-    `<option value="">${esc(T.allNetworks)}</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  setHtml(
+    select,
+    `<option value="">${esc(T.allNetworks)}</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join(""),
+  );
   select.value = chosen;
 }
 
@@ -426,7 +500,10 @@ function syncFilterControls() {
   $("f-tariff").value = f.tariff || "adhoc";
   $("f-charge").value = String(f.charge || 0);
   $("f-charge").classList.toggle("set", Boolean(f.charge));
-  $("f-radius").classList.toggle("set", f.radius !== 10);
+  $("f-detour").value = String(f.detour || 0);
+  $("f-detour").classList.toggle("set", f.detour > 0);
+  $("f-radius").classList.toggle("set", f.radius !== 10 && !state.route);
+  $("f-radius").closest("label").hidden = Boolean(state.route); // dort zählt der Abstand zur Strecke
   $("f-power").classList.toggle("set", f.power > 0);
   $("f-operator").classList.toggle("set", Boolean(f.operator));
   $("f-connector").classList.toggle("set", f.connector !== "any");
@@ -438,6 +515,14 @@ function syncFilterControls() {
   toggle.classList.toggle("set", active > 0);
 }
 
+/** Leert die Ergebnisse; `winner` steht an ihrer Stelle, etwa der Ladehinweis. */
+function clearResults(winner = "") {
+  setHtml($("winner"), winner);
+  setHtml($("later"), "");
+  setHtml($("more"), "");
+  $("summary").textContent = "";
+}
+
 let renderToken = 0;
 async function render() {
   const place = state.place;
@@ -446,25 +531,48 @@ async function render() {
   state.offline = !navigator.onLine;
   document.body.classList.add("has-place");
   $("results").hidden = false;
-  $("place-title").textContent = place.label;
+  $("place-title").textContent = titleText();
   syncFilterControls();
+  renderRouteBox();
+  renderPlaceTools();
   const f = state.filters;
-  if (!$("winner").innerHTML) {
-    $("winner").innerHTML = `<p class="loading">${esc(T.loading)}</p>`;
+  // Preise des vorigen Orts nie unter dem Namen des neuen stehen lassen.
+  const shown = state.route || place;
+  if (state.shown !== shown || !$("winner").innerHTML) {
+    clearResults(`<p class="loading">${esc(T.loading)}</p>`);
+    state.shown = shown;
+    mapState.offers = [];
   }
+  $("results").setAttribute("aria-busy", "true");
   let loaded;
   try {
-    loaded = await loadTiles(place.lat, place.lon, f.radius);
+    const { route } = state;
+    loaded = route
+      ? await loadKeys((tileDeg) => tilesAlong(route, f.corridor, tileDeg))
+      : await loadTiles(place.lat, place.lon, f.radius);
   } catch {
     if (token !== renderToken) return;
-    $("winner").innerHTML = "";
-    $("later").innerHTML = "";
-    $("more").innerHTML = "";
-    $("summary").textContent = "";
-    note(T.loadError, "error", render);
+    renderFailed();
     return;
   }
   if (token !== renderToken) return;
+  try {
+    renderResults(place, loaded);
+    $("results").setAttribute("aria-busy", "false");
+  } catch (error) {
+    console.error(error);
+    renderFailed();
+  }
+}
+
+function renderFailed() {
+  clearResults();
+  $("results").setAttribute("aria-busy", "false");
+  note(T.loadError, "error", render);
+}
+
+function renderResults(place, loaded) {
+  const f = state.filters;
   const now = Date.now();
   state.quarter = Math.floor(now / 900000);
   const near = f.charge === "near";
@@ -474,42 +582,49 @@ async function render() {
     operators: f.operator ? [f.operator] : [],
     tariff: f.tariff || "adhoc",
     chargeKwh: near ? 0 : f.charge || 0,
+    consumption: f.detour || 0,
+    ownTariffs: ownTariffs(),
   };
-  const found = evaluate(loaded.stations, place.lat, place.lon, f.radius, filters, now, near ? Infinity : SHOWN + 1);
+  const { route, section } = state;
+  const stations = route
+    ? stationsAlong(loaded.stations, route, f.corridor, ...(section ? [(section - 1) * SECTION_KM, section * SECTION_KM] : []))
+    : loaded.stations;
+  const radius = route ? Infinity : f.radius;
+  const found = evaluate(stations, place.lat, place.lon, radius, filters, now, SHOWN + 1, near);
   const { outlook, count } = found;
   // „Nach Entfernung“: dieselben Angebote, die nächste Station zuerst
-  const offers = near ? [...found.offers].sort((a, b) => a.distanceKm - b.distanceKm) : found.offers;
-  renderPlaceTools();
-  updateOperatorOptions(loaded.stations);
-  if (loaded.failed) note(T.partial, "error");
+  const offers = found.nearest || found.offers;
+  updateOperatorOptions(stations);
+  if (loaded.failed) note(T.partial, "error", render);
   else if (state.offline) note(T.offline);
   else note("");
   mapState.offers = offers;
   updateMap();
   if (!offers.length) {
-    $("winner").innerHTML = renderEmpty(count);
-    $("later").innerHTML = "";
-    $("more").innerHTML = "";
-    $("summary").textContent = "";
+    clearResults(renderEmpty(count));
     return;
   }
   let adhoc = null;
   if (offers[0].price.tariff !== "adHoc") {
     // Zum Vergleich: der Ad-hoc-Preis an derselben Station
-    const plain = evaluate(loaded.stations, place.lat, place.lon, f.radius, { ...filters, tariff: "adhoc", chargeKwh: 0 }, now, 0);
+    const same = stations.filter((s) => s.id === offers[0].stationId);
+    const plain = evaluate(same, place.lat, place.lon, radius, { ...filters, tariff: "adhoc", chargeKwh: 0, ownTariffs: [] }, now, 0);
     adhoc = plain.offers.find((o) => o.stationId === offers[0].stationId) || null;
   }
   state.check = adhoc ? { adhoc: adhoc.price.kwh, tariff: offers[0].price.kwh } : null;
-  $("winner").innerHTML = renderWinner(offers[0], near) + renderTariffCheck(offers[0], adhoc);
-  // „Später günstiger“ misst sich am günstigsten Angebot, nicht am nächsten
-  $("later").innerHTML = renderLater(outlook, found.offers[0]);
+  setHtml($("winner"), renderWinner(offers[0], near) + renderTariffCheck(offers[0], adhoc));
+  // „Später günstiger“ misst sich am günstigsten Angebot, nicht am nächsten. Unterwegs hilft
+  // Warten an einer Station nicht, deshalb nicht mit Strecke.
+  setHtml($("later"), route ? "" : renderLater(outlook, found.offers[0]));
   const level = priceLevels(found.offers.map((o) => o.price.kwh));
   const legend = level(found.offers[0].price.kwh)
-    ? `<p class="legend">${["low", "mid", "high"].map((name) => `${levelDot(name)}${esc(T.levels[name])}`).join(" ")} ${esc(T.levelsNote)}</p>`
+    ? `<p class="legend">${["low", "mid", "high"].map((name) => `${levelDot(name)}${esc(T.levels[name])}`).join(" ")} ${esc(route ? T.levelsRoute : T.levelsNote)}</p>`
     : "";
-  $("more").innerHTML = renderList(offers.slice(1, SHOWN + 1), level).replace("</h3>", `</h3>${legend}`);
-  $("summary").textContent =
-    T.summary(whole.format(offers.reduce((sum, o) => sum + o.merged, 0)), whole.format(count), f.radius);
+  setHtml($("more"), renderList(offers.slice(1, SHOWN + 1), level).replace("</h3>", `</h3>${legend}`));
+  const priced = whole.format(offers.reduce((sum, o) => sum + o.merged, 0));
+  $("summary").textContent = route
+    ? T.summaryRoute(priced, whole.format(count), f.corridor)
+    : T.summary(priced, whole.format(count), f.radius);
 }
 
 // ---------------------------------------------------------------------------
@@ -522,7 +637,7 @@ async function render() {
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const MAP_MARKERS = 40;
-const mapState = { open: false, map: null, markers: [], loading: null, offers: [], drawn: "" };
+const mapState = { open: false, map: null, markers: [], loading: null, ready: null, offers: [], drawn: "" };
 
 function loadMapLibrary() {
   mapState.loading ??= new Promise((resolve, reject) => {
@@ -560,13 +675,33 @@ function popupContent(offer) {
   return box;
 }
 
+/** Zeichnet die Strecke, sobald der Kartenstil geladen ist; ohne Strecke eine leere Linie. */
+function drawRoute() {
+  const { map, ready } = mapState;
+  ready.then(() => {
+    const coordinates = (state.route?.line || []).map(([lat, lon]) => [lon, lat]);
+    const data = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } };
+    const source = map.getSource("route");
+    if (source) source.setData(data);
+    else if (coordinates.length) {
+      map.addSource("route", { type: "geojson", data });
+      map.addLayer({
+        id: "route", type: "line", source: "route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#5B3FD6", "line-width": 5, "line-opacity": 0.75 },
+      });
+    }
+  });
+}
+
 function drawMarkers(lib) {
   const { map } = mapState;
   const place = state.place;
   if (!map || !place) return;
   // Nur neu zeichnen, wenn sich Ort oder Angebote geändert haben: Sonst spränge die
   // Karte bei jeder Aktualisierung zurück, während jemand sie verschiebt.
-  const key = JSON.stringify([place.lat, place.lon, mapState.offers.slice(0, MAP_MARKERS).map((o) => [o.stationId, o.price.kwh])]);
+  const { route } = state;
+  const key = JSON.stringify([place.lat, place.lon, route?.to, mapState.offers.slice(0, MAP_MARKERS).map((o) => [o.stationId, o.price.kwh])]);
   if (key === mapState.drawn) return;
   mapState.drawn = key;
   mapState.markers.forEach((marker) => marker.remove());
@@ -576,6 +711,14 @@ function drawMarkers(lib) {
   here.className = "map-here";
   here.setAttribute("aria-label", place.label);
   mapState.markers.push(new lib.Marker({ element: here }).setLngLat([place.lon, place.lat]).addTo(map));
+  drawRoute();
+  if (route) {
+    const goal = document.createElement("div");
+    goal.className = "map-here goal";
+    goal.setAttribute("aria-label", route.to.label);
+    mapState.markers.push(new lib.Marker({ element: goal }).setLngLat([route.to.lon, route.to.lat]).addTo(map));
+    route.line.forEach(([lat, lon]) => bounds.extend([lon, lat]));
+  }
   // Rückwärts einsetzen, damit der günstigste Preis oben liegt.
   mapState.offers.slice(0, MAP_MARKERS).reverse().forEach((offer, index, list) => {
     const best = index === list.length - 1;
@@ -610,6 +753,7 @@ async function updateMap() {
         attributionControl: { compact: true },
         cooperativeGestures: true, // Seite bleibt mit einem Finger scrollbar
       });
+      mapState.ready = new Promise((resolve) => mapState.map.once("load", resolve));
       mapState.map.addControl(new lib.NavigationControl({ showCompass: false }), "top-right");
       mapState.map.on("error", () => $("map-note").hidden = false);
     }
@@ -655,13 +799,13 @@ function renderPlaceTools() {
   const place = state.place;
   const star = $("favorite");
   // Der eigene Standort wandert mit; merken lässt sich nur ein fester Ort.
-  star.hidden = !place || Boolean(place.gps);
+  star.hidden = !place || Boolean(place.gps) || Boolean(state.route);
   if (place && !place.gps) {
     const saved = favorites().some((p) => samePlace(p, place));
     star.setAttribute("aria-pressed", String(saved));
     star.textContent = saved ? T.saved : T.save;
   }
-  $("share").hidden = !place;
+  $("share").hidden = !place || Boolean(state.route); // der Link trägt nur einen Ort
   $("map-toggle").hidden = !place;
 }
 
@@ -680,16 +824,18 @@ export function shareUrl(base, place, filters) {
   if (filters.connector !== "any") q.set("stecker", filters.connector);
   if ((filters.tariff || "adhoc") !== "adhoc") q.set("tarif", filters.tariff);
   if (filters.charge > 0 || filters.charge === "near") q.set("kwh", String(filters.charge));
+  if (filters.charge > 0 && filters.detour > 0) q.set("verbrauch", String(filters.detour));
   return url.toString();
 }
 
 /** Liest eine geteilte Suche aus der Adresse; null, wenn keine gültige darin steht. */
 export function parseShared(search) {
   const q = new URLSearchParams(search);
-  const lat = Number(q.get("lat"));
-  const lon = Number(q.get("lon"));
-  if (!q.has("lat") || !q.has("lon") || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return null;
+  const lat = Number(q.get("lat") || NaN);
+  const lon = Number(q.get("lon") || NaN);
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return null;
   const pick = (key, allowed, fallback) => (allowed.includes(q.get(key)) ? q.get(key) : fallback);
+  const charge = q.get("kwh") === "near" ? "near" : Number(pick("kwh", ["0", "20", "40", "60", "80"], "0"));
   return {
     place: { lat, lon, label: (q.get("ort") || T.sharedSearch).slice(0, 80), gps: false },
     filters: {
@@ -698,7 +844,8 @@ export function parseShared(search) {
       operator: (q.get("netz") || "").slice(0, 80),
       connector: pick("stecker", ["any", "ccs", "type2", "chademo"], "any"),
       tariff: pick("tarif", ["adhoc", "contract", "subscription"], "adhoc"),
-      charge: q.get("kwh") === "near" ? "near" : Number(pick("kwh", ["0", "20", "40", "60", "80"], "0")),
+      charge,
+      detour: charge > 0 ? Number(pick("verbrauch", ["0", "15", "18", "21", "25"], "0")) : 0,
     },
   };
 }
@@ -714,6 +861,7 @@ async function share() {
     }
     await navigator.clipboard.writeText(url);
     note(T.copied);
+    setTimeout(() => $("note").textContent === T.copied && note(""), 4000);
   } catch (error) {
     if (error && error.name === "AbortError") return;
     note(T.copyThis(url));
@@ -745,49 +893,90 @@ function setupPlaceTools() {
 // Ort wählen
 // ---------------------------------------------------------------------------
 
+let locateToken = 0;
 function setPlace(place, remember) {
+  locateToken += 1; // eine noch laufende Standortbestimmung überschreibt diese Wahl nicht mehr
+  routeToken += 1; // ebenso eine laufende Anfrage nach einer Strecke
   state.place = place;
+  state.route = null;
   if (remember) store.set("place", place);
   render();
 }
 
-function locate() {
+/**
+ * Bestimmt den eigenen Standort. `auto`: beim Start ohne Tippen; klappt es nicht, gilt der
+ * zuletzt gesuchte Ort `fallback`, und die Tastatur springt nicht auf.
+ */
+function locate({ auto = false, fallback = null } = {}) {
+  const failed = (text) => {
+    if (fallback) {
+      setPlace(fallback, false);
+      return;
+    }
+    note(text, "error");
+    if (!auto) $("q").focus();
+  };
   if (!("geolocation" in navigator)) {
-    note(T.noGeo, "error");
-    $("q").focus();
+    failed(T.noGeo);
     return;
   }
+  const token = ++locateToken;
   note(T.locating);
   navigator.geolocation.getCurrentPosition(
     async ({ coords }) => {
+      if (token !== locateToken) return;
       note("");
       const place = { lat: coords.latitude, lon: coords.longitude, label: T.nearYou, gps: true };
+      state.located = Date.now();
       setPlace(place, false);
       store.set("place", null);
       const index = await loadPlaces();
       const city = index && nearestCity(index, place.lat, place.lon);
       if (city && state.place === place) {
         place.label = T.nearCity(city);
-        $("place-title").textContent = place.label;
+        $("place-title").textContent = titleText();
       }
     },
     (error) => {
-      const denied = error.code === error.PERMISSION_DENIED;
-      note(
-        denied
-          ? T.geoDenied
-          : T.geoFailed,
-        "error",
-      );
-      $("q").focus();
+      if (token === locateToken) failed(error.code === error.PERMISSION_DENIED ? T.geoDenied : T.geoFailed);
     },
     { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 },
   );
 }
 
-function setupSearch() {
-  const input = $("q");
-  const list = $("suggestions");
+async function geolocationGranted() {
+  try {
+    return (await navigator.permissions?.query({ name: "geolocation" }))?.state === "granted";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Nach einer Fahrt zurück in der App: den eigenen Standort still nachführen. Fragt nie um
+ * Erlaubnis und lässt die Anzeige stehen, wenn es nicht klappt oder sich kaum etwas bewegt hat.
+ */
+async function followPosition() {
+  const before = state.place;
+  if (!before?.gps || state.route || Date.now() - state.located < GPS_MAX_AGE_MS || !(await geolocationGranted())) return;
+  const token = locateToken;
+  navigator.geolocation.getCurrentPosition(
+    async ({ coords }) => {
+      const index = await loadPlaces();
+      if (token !== locateToken || state.place !== before || state.route) return;
+      state.located = Date.now();
+      const { latitude: lat, longitude: lon } = coords;
+      if (distanceKm(before.lat, before.lon, lat, lon) < GPS_MOVED_KM) return;
+      const city = index && nearestCity(index, lat, lon);
+      setPlace({ lat, lon, label: city ? T.nearCity(city) : T.nearYou, gps: true }, false);
+    },
+    () => {},
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+  );
+}
+
+/** Ortssuche mit Vorschlägen für das Feld `input`; `pick` bekommt den gewählten Ort. */
+function setupSearch(input, list, pick) {
   let items = [];
   let active = -1;
 
@@ -801,16 +990,15 @@ function setupSearch() {
     input.value = "";
     close();
     input.blur();
-    setPlace({ lat: item.lat, lon: item.lon, label: item.label, gps: false }, true);
+    pick({ lat: item.lat, lon: item.lon, label: item.label, gps: false });
   };
   const highlight = (index) => {
     active = index;
     [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === index)));
-    if (index >= 0) input.setAttribute("aria-activedescendant", `s-${index}`);
+    if (index >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${index}`);
   };
 
-  input.addEventListener("focus", () => loadPlaces());
-  input.addEventListener("input", async () => {
+  const update = async () => {
     const query = input.value;
     const index = await loadPlaces();
     if (query !== input.value) return;
@@ -821,20 +1009,33 @@ function setupSearch() {
     items = searchPlaces(index, query);
     if (!items.length) {
       if (query.trim().length >= 3) {
-        list.innerHTML = '<li role="option" aria-disabled="true">Kein Ort gefunden</li>';
+        list.innerHTML = '<li role="option" aria-disabled="true"></li>';
+        list.firstChild.textContent = T.noPlace;
         list.hidden = false;
         input.setAttribute("aria-expanded", "true");
       } else close();
       return;
     }
     list.innerHTML = items
-      .map((item, i) => `<li role="option" id="s-${i}" aria-selected="false">${esc(item.label)}${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</li>`)
+      .map((item, i) => `<li role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="false">${esc(item.label)}${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</li>`)
       .join("");
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
     active = -1;
-  });
-  input.addEventListener("keydown", (event) => {
+  };
+
+  // Zurück im Feld steht der alte Text noch da: dann auch wieder Vorschläge zeigen.
+  input.addEventListener("focus", () => (input.value.trim() ? update() : loadPlaces()));
+  input.addEventListener("input", update);
+  input.addEventListener("keydown", async (event) => {
+    if (event.key === "Enter" && list.hidden && input.value.trim()) {
+      // Enter vor den Vorschlägen, etwa weil das Ortsverzeichnis noch lädt
+      event.preventDefault();
+      const query = input.value;
+      await update();
+      if (query === input.value && items.length) choose(items[0]);
+      return;
+    }
     if (list.hidden || !items.length) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -850,18 +1051,168 @@ function setupSearch() {
     }
   });
   list.addEventListener("pointerdown", (event) => {
-    const li = event.target.closest("li[id]");
+    const li = event.target.closest("li[data-i]");
     if (!li) return;
     event.preventDefault();
-    choose(items[Number(li.id.slice(2))]);
+    choose(items[Number(li.dataset.i)]);
   });
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("blur", () => setTimeout(() => document.activeElement !== input && close(), 150));
+}
+
+// ---------------------------------------------------------------------------
+// Günstig entlang der Strecke (fragt den Routendienst erst, wenn ein Ziel gewählt ist)
+// ---------------------------------------------------------------------------
+
+const SECTION_KM = 100;
+const ROUTE_GAP_MS = 1100; // der Dienst erlaubt höchstens eine Anfrage pro Sekunde
+let routeToken = 0;
+let routeAsked = 0;
+
+const titleText = () => (state.route ? `${state.place.label} → ${state.route.to.label}` : state.place.label);
+
+async function askRoute(from, to) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+  try {
+    const response = await fetch(routeRequest(from, to), { signal: abort.signal });
+    // „Keine Strecke“ kommt mit Status 400 und einer lesbaren Antwort
+    if (!response.ok && response.status !== 400) throw new Error(`Route: ${response.status}`);
+    return parseRoute(await response.json());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function planRoute(to) {
+  const from = state.place;
+  if (!from) return;
+  const token = ++routeToken;
+  note(T.routeLoading);
+  try {
+    const wait = routeAsked + ROUTE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (token !== routeToken) return;
+    routeAsked = Date.now();
+    const route = await askRoute(from, to);
+    if (token !== routeToken) return;
+    if (!route) {
+      note(T.routeNone, "error");
+      return;
+    }
+    note("");
+    state.route = { ...route, to };
+    state.section = 0;
+    render();
+  } catch {
+    if (token === routeToken) note(T.routeError, "error", () => planRoute(to));
+  }
+}
+
+function renderRouteBox() {
+  const { route } = state;
+  $("route-options").hidden = !route;
+  $("route-info").hidden = !route;
+  $("route-toggle").classList.toggle("set", Boolean(route));
+  if (!route) return;
+  const minutes = Math.round(route.minutes);
+  $("route-info").textContent = T.routeInfo(whole.format(Math.round(route.km)), Math.floor(minutes / 60), minutes % 60);
+  $("f-corridor").value = String(state.filters.corridor);
+  const count = Math.ceil(route.km / SECTION_KM);
+  const options = Array.from({ length: count }, (_, i) =>
+    `<option value="${i + 1}">${esc(T.section(i * SECTION_KM, Math.min((i + 1) * SECTION_KM, Math.ceil(route.km))))}</option>`);
+  setHtml($("f-section"), `<option value="0">${esc(T.wholeRoute)}</option>${options.join("")}`);
+  $("f-section").value = String(state.section);
+  $("f-section").closest("label").hidden = count < 2;
+}
+
+function setupRoute() {
+  setupSearch($("goal"), $("goal-suggestions"), planRoute);
+  $("route-toggle").addEventListener("click", () => {
+    const box = $("route");
+    box.hidden = !box.hidden;
+    $("route-toggle").setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden && !state.route) $("goal").focus();
+  });
+  $("route-end").addEventListener("click", () => {
+    routeToken += 1;
+    state.route = null;
+    render();
+  });
+  $("f-corridor").addEventListener("change", (event) => {
+    state.filters.corridor = Number(event.target.value);
+    store.set("filters", state.filters);
+    render();
+  });
+  $("f-section").addEventListener("change", (event) => {
+    state.section = Number(event.target.value);
+    render();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Eigene Tarife (nur auf diesem Gerät, nie im Teilen-Link)
+// ---------------------------------------------------------------------------
+
+const MAX_OWN_TARIFFS = 10;
+const splitNames = (text) => text.split(",").map((part) => part.trim()).filter(Boolean);
+
+/** Prüft einen eigenen Tarif; null, wenn Name oder Preis nicht passen. */
+export function cleanTariff(raw) {
+  const name = String(raw?.name ?? "").trim().slice(0, 40);
+  const kwh = Number(String(raw?.kwh ?? "").replace("€", "").replace(",", ".").trim() || NaN);
+  if (!name || !(kwh >= 0.01 && kwh <= 2)) return null;
+  let networks = Array.isArray(raw.networks) ? raw.networks.map(String) : splitNames(String(raw.networks ?? ""));
+  if (networks.some((n) => ["alle", "all"].includes(n.toLowerCase()))) networks = [];
+  return { name, kwh, networks, current: ["ac", "dc"].includes(raw.current) ? raw.current : "any" };
+}
+
+function ownTariffs() {
+  const list = store.get("tariffs", []);
+  return Array.isArray(list) ? list.map(cleanTariff).filter(Boolean) : [];
+}
+
+function renderOwnTariffs() {
+  const list = ownTariffs();
+  $("own").querySelector("summary").textContent = T.ownCount(list.length);
+  $("own-list").innerHTML = list
+    .map((t, i) => {
+      const where = [t.networks.join(", ") || T.ownAll, t.current === "any" ? "" : t.current.toUpperCase()].filter(Boolean).join(" · ");
+      return `<li><span>${esc(t.name)}: ${euro.format(t.kwh)} €/kWh<small>${esc(where)}</small></span>
+        <button class="chip" type="button" data-own="${i}" aria-label="${esc(T.ownRemove(t.name))}">✕</button></li>`;
+    })
+    .join("");
+  $("own-form").hidden = list.length >= MAX_OWN_TARIFFS;
+}
+
+function setupOwnTariffs() {
+  const save = (list) => {
+    store.set("tariffs", list);
+    renderOwnTariffs();
+    render();
+  };
+  $("own-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const tariff = cleanTariff({
+      name: $("own-name").value, kwh: $("own-price").value, networks: $("own-networks").value, current: $("own-current").value,
+    });
+    $("own-error").textContent = tariff ? "" : T.ownInvalid;
+    $("own-error").hidden = Boolean(tariff);
+    if (!tariff) return;
+    event.target.reset();
+    save([...ownTariffs(), tariff]);
+  });
+  $("own-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-own]");
+    if (button) save(ownTariffs().filter((_, i) => i !== Number(button.dataset.own)));
+  });
+  renderOwnTariffs();
 }
 
 function setupFilters() {
-  const bind = (id, key, parse) =>
+  const bind = (id, key, parse, also = () => {}) =>
     $(id).addEventListener("change", (event) => {
       state.filters[key] = parse(event.target.value);
+      also(state.filters);
       store.set("filters", state.filters);
       render();
     });
@@ -870,7 +1221,12 @@ function setupFilters() {
   bind("f-operator", "operator", String);
   bind("f-connector", "connector", String);
   bind("f-tariff", "tariff", String);
-  bind("f-charge", "charge", (value) => (value === "near" ? "near" : Number(value)));
+  bind("f-charge", "charge", (value) => (value === "near" ? "near" : Number(value)), (f) => {
+    if (!(f.charge > 0)) f.detour = 0; // der Umweg zählt nur mit den Kosten einer Ladung
+  });
+  bind("f-detour", "detour", Number, (f) => {
+    if (f.detour > 0 && !(f.charge > 0)) f.charge = 40;
+  });
   $("filters-toggle").addEventListener("click", () => {
     const box = $("filters");
     box.hidden = !box.hidden;
@@ -885,7 +1241,7 @@ function setupFilters() {
   });
   $("winner").addEventListener("click", (event) => {
     if (event.target.closest("[data-reset]")) {
-      Object.assign(state.filters, { power: 0, operator: "", connector: "any", tariff: "adhoc", charge: 0 });
+      Object.assign(state.filters, { power: 0, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0 });
     } else {
       const button = event.target.closest("[data-radius]");
       if (!button) return;
@@ -960,22 +1316,21 @@ function setupLanguage() {
 
 async function start() {
   setupLanguage();
-  setupSearch();
+  setupSearch($("q"), $("suggestions"), (place) => setPlace(place, true));
+  setupRoute();
   setupFilters();
+  setupOwnTariffs();
   setupInstall();
   setupPlaceTools();
   setupMap();
-  $("locate").addEventListener("click", locate);
-  const meta = () => loadMeta().catch(() => note(T.loadErrorShort, "error", meta));
+  $("locate").addEventListener("click", () => locate());
+  // Mit gewähltem Ort meldet render() den Fehler selbst, samt passendem „Erneut versuchen“.
+  const meta = () => loadMeta().catch(() => state.place || note(T.loadErrorShort, "error", meta));
   meta();
 
-  const saved = store.get("place", null);
-  let granted = false;
-  try {
-    granted = (await navigator.permissions?.query({ name: "geolocation" }))?.state === "granted";
-  } catch {
-    granted = false;
-  }
+  const stored = store.get("place", null);
+  const saved = stored && typeof stored.lat === "number" && typeof stored.lon === "number" ? stored : null;
+  const granted = await geolocationGranted();
   const shared = parseShared(location.search);
   if (shared) {
     // Eine geteilte Suche gilt nur für diesen Besuch und überschreibt nichts Gemerktes.
@@ -983,15 +1338,17 @@ async function start() {
     state.place = shared.place;
     history.replaceState(null, "", location.pathname);
     render();
-  } else if (granted) locate();
-  else if (saved && typeof saved.lat === "number") setPlace(saved, false);
+  } else if (granted) locate({ auto: true, fallback: saved });
+  else if (saved) setPlace(saved, false);
 
   // Preise wechseln zur Viertelstunde (z. B. Nachttarif): dann neu rechnen.
   setInterval(() => {
     if (state.place && Math.floor(Date.now() / 900000) !== state.quarter) render();
   }, 30000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.place) render();
+    if (document.visibilityState !== "visible" || !state.place) return;
+    render();
+    followPosition();
   });
 }
 

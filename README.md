@@ -32,11 +32,12 @@ Seit der EU-Verordnung AFIR müssen alle Ladenetze Standorte, Leistung und Ad-ho
 - **Kosten einer Ladung**: Rangfolge nach dem, was 20, 40, 60 oder 80 kWh kosten, mit Start- und Zeitgebühr
 - **Preisverlauf**: zeigt, seit wann ein Preis gilt und was er vorher war
 - **Lohnt sich das Abo?**: Bei Vertrags- und Abotarifen der Vergleich mit dem Ad-hoc-Preis; mit deiner Grundgebühr die kWh im Monat, ab denen es sich lohnt
+- **Günstig entlang der Strecke**: Ziel wählen und die günstigsten Stationen an der Strecke sehen, auf Wunsch je Abschnitt von 100 km. Erst dann gehen Start und Ziel (auf etwa 100 m gerundet) an den kostenlosen [Routendienst des FOSSGIS e. V.](https://routing.openstreetmap.de/about.html)
 - Orte merken und eine Suche als Link teilen
 - Deutsch und Englisch, je nach Sprache des Browsers; umschaltbar
 - **Karte** auf Wunsch: Stationen mit Preisen auf einer Karte. Erst dann lädt die App Kartendaten vom kostenlosen Dienst [OpenFreeMap](https://openfreemap.org/); die Kartenbibliothek [MapLibre GL JS](https://maplibre.org/) (BSD-3-Clause) liegt der App bei
 - Route mit einem Tipp in Apple Karten oder Google Maps
-- Keine Konten, keine Cookies, kein Tracking; der Standort bleibt auf dem Gerät
+- Keine Konten, keine Cookies, kein Tracking; der Standort bleibt auf dem Gerät, außer du lässt eine Strecke berechnen
 
 Die Preislogik ist dieselbe wie in der Integration; ein Test vergleicht beide.
 
@@ -76,7 +77,9 @@ Seit Home Assistant 2026.11 ist HACS als **Marketplace** eingebaut. Ladekrone st
 | Stromart | Alle, AC oder DC |
 | Stecker | Alle, CCS, Typ 2 oder CHAdeMO |
 | Preis | Ad-hoc, oder Vertrag bzw. Abo, wenn der Betreiber diesen Tarif in der Mobilithek veröffentlicht. Sonst gilt der Ad-hoc-Preis und ist als solcher gekennzeichnet |
+| Eigene Tarife | Optional, für Ladekarten und Abos. Je Zeile `Name; Preis; Ladenetze; Stromart`, z. B. `Meine Karte; 0,39; EnBW, Aral; DC`. Ladenetze zählen als ganze Wörter, `alle` gilt überall, die Stromart darf fehlen. Der Tarif gilt, wo er günstiger ist als der gemeldete Preis oder keiner gemeldet ist; das Angebot trägt dann `tariff: own`, `tariff_name` und `adhoc_price`. Gebühren und Grundpreis des Tarifs zählen nicht |
 | Typische Ladung | Optional, in kWh. Dann richtet sich die Rangfolge nach den Kosten dieser Ladung: Energie, Startgebühr und Zeitgebühr. Die Ladedauer für die Zeitgebühr wird aus der Leistung des Ladepunkts geschätzt; lädt dein Auto langsamer, wird es teurer. Leer = Rangfolge nach kWh-Preis |
+| Umweg einrechnen: Verbrauch | Optional, in kWh/100 km, nur mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg, zum Preis der jeweiligen Station. Die Strecke ist aus der Luftlinie plus 30 % geschätzt. Leer = Umweg zählt nicht |
 | Preisgrenze für „Jetzt günstig“ | Optional, in €/kWh, für den Binärsensor „Jetzt günstig“ |
 | Nur diese Ladenetze | Optional, kommagetrennt, z. B. `Tesla` oder `EnBW, Ionity` |
 | Ladenetze aus Entität | Optional: Liest weitere Ladenetze aus dem Attribut `operators` einer Entität (Liste aus Namen oder aus Einträgen mit `name`), z. B. `sensor.ladecockpit_multipass` aus [Ladecockpit](https://github.com/uekala/ladecockpit) mit den Ladenetzen, an denen Tesla MultiPass schon funktioniert hat. Die Liste wächst mit, es zählen alle Stationen dieser Netze. Solange kein Ladenetz bekannt ist, wird nichts vorgeschlagen |
@@ -95,7 +98,7 @@ Alles lässt sich später über **Konfigurieren** ändern.
 | Datenstand | Zeitpunkt der letzten Datenaufbereitung (Diagnose) |
 | Jetzt günstig (Binärsensor) | Mit Preisgrenze: an, solange der günstigste Preis höchstens so hoch ist. Ohne Preisgrenze: an, solange es in den nächsten 24 Stunden nicht günstiger wird. Attribute: `mode`, `price_limit`, `price`, `operator`, `address`, `distance_km`, `latitude`, `longitude` |
 
-Mit „Typische Ladung“ tragen die Angebote zusätzlich `charge_kwh`, `total_cost` (Kosten der Ladung) und `effective_price` (Kosten je kWh); `ranked_by` nennt dann `total_cost`. Hat sich der reguläre Preis einer Station geändert, stehen `previous_price` und `price_since` (Datum der Änderung) dabei. Der Verlauf beginnt mit Version 0.9.
+Mit „Typische Ladung“ tragen die Angebote zusätzlich `charge_kwh`, `total_cost` (Kosten der Ladung) und `effective_price` (Kosten je kWh); `ranked_by` nennt dann `total_cost`. Zählt auch der Umweg, kommen `detour_km` und `detour_cost` dazu, und `ranked_by` heißt `total_cost_with_detour`. Hat sich der reguläre Preis einer Station geändert, stehen `previous_price` und `price_since` (Datum der Änderung) dabei. Der Verlauf beginnt mit Version 0.9.
 
 ## Blueprints
 
@@ -208,6 +211,7 @@ Die Entitäts-IDs hängen vom gewählten Namen ab.
 - Nicht alle Ladenetze melden schon an die Mobilithek, und nicht jede gemeldete Säule hat einen Preis. Qwello meldet derzeit weder statisch noch dynamisch Preise.
 - Nur Deutschland.
 - Gelesen wird DATEX II v3 als JSON. Das schreibt der Leitfaden der Mobilithek für AFIR-Angebote vor; alle abonnierten Angebote liefern es.
+- Öffnungszeiten zählen nur, wo der Betreiber sie meldet. Ohne Angabe gilt eine Station als rund um die Uhr offen.
 - Feiertage gelten je Bundesland. Feiertage einzelner Gemeinden (Mariä Himmelfahrt in Teilen Bayerns, Fronleichnam in Teilen Sachsens und Thüringens, Augsburger Friedensfest) zählen nicht. An einer Landesgrenze kann eine Station dem Nachbarland zugeordnet sein.
 - Ferien, Schultage und Veranstaltungstage als Sondertage lassen sich nicht bestimmen und gelten als nicht zutreffend.
 

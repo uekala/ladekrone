@@ -26,6 +26,7 @@ const TEXT = {
     points: (n) => `${n} Ladepunkte`,
     connectors: { ccs: "CCS", type2: "Typ 2", chademo: "CHAdeMO" },
     until: (t, p) => `Gilt bis ${t}, danach ${p} €`,
+    openUntil: (t) => `Geöffnet bis ${t}`,
     untilNone: (t) => `Gilt bis ${t}, danach ohne Ad-hoc-Preis`,
     sessionFee: (p) => `Startgebühr ${p} €`,
     blockFee: (p, m) => `Blockiergebühr ${p} € pro Minute ab Minute ${m}`,
@@ -47,6 +48,7 @@ const TEXT = {
     adhoc: "Ad-hoc-Preis · ohne Vertrag. Dein Preis mit Ladekarte oder Abo kann abweichen.",
     tariff: { contract: "Vertragstarif", subscription: "Abo" },
     noteTariff: (label) => `${label} · vom Betreiber veröffentlicht. Wo er fehlt, gilt der Ad-hoc-Preis.`,
+    noteOwn: (name, p) => `${name} · dein Tarif, ohne dessen Gebühren.${p ? ` Ad hoc kostet es hier ${p} €.` : ""}`,
     old: (d) => `Preis vom ${d}. Ob er noch gilt, ist offen.`,
     oldShort: (d) => `Preis vom ${d}`,
     tesla: "Supercharger-Preise laut AFIR, in der Tesla-App kann der Preis abweichen.",
@@ -55,6 +57,8 @@ const TEXT = {
     down: (d, c, p) => `Seit ${d} um ${c} ct günstiger (vorher ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh kosten hier etwa ${cost} €`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ ${cost} €`,
+    detour: (cost, km) => `dazu etwa ${cost} € Strom für ${km} km Hin- und Rückweg`,
+    detourShort: (cost) => `Umweg ≈ ${cost} €`,
     editor: { entity: "Günstigster Preis (Ladekrone-Sensor)", title: "Überschrift", show_list: "Weitere Stationen zeigen", max_stations: "Höchstens so viele weitere Stationen", compact: "Kompakt (nur Preis, Station und Route)" },
   },
   en: {
@@ -64,6 +68,7 @@ const TEXT = {
     points: (n) => `${n} charge points`,
     connectors: { ccs: "CCS", type2: "Type 2", chademo: "CHAdeMO" },
     until: (t, p) => `Valid until ${t}, then ${p} €`,
+    openUntil: (t) => `Open until ${t}`,
     untilNone: (t) => `Valid until ${t}, then no ad-hoc price`,
     sessionFee: (p) => `Session fee ${p} €`,
     blockFee: (p, m) => `Idle fee ${p} € per minute from minute ${m}`,
@@ -85,6 +90,7 @@ const TEXT = {
     adhoc: "Ad-hoc price · without a contract. Your charging card or subscription price may differ.",
     tariff: { contract: "Contract tariff", subscription: "Subscription" },
     noteTariff: (label) => `${label} · published by the operator. Where it is missing, the ad-hoc price applies.`,
+    noteOwn: (name, p) => `${name} · your tariff, without its fees.${p ? ` Ad hoc it costs ${p} € here.` : ""}`,
     old: (d) => `Price from ${d}. It may no longer apply.`,
     oldShort: (d) => `Price from ${d}`,
     tesla: "Supercharger prices as reported under AFIR; the Tesla app may show a different price.",
@@ -93,6 +99,8 @@ const TEXT = {
     down: (d, c, p) => `Down ${c} ct since ${d} (was ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh cost about ${cost} € here`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ ${cost} €`,
+    detour: (cost, km) => `plus about ${cost} € of energy for ${km} km there and back`,
+    detourShort: (cost) => `detour ≈ ${cost} €`,
     editor: { entity: "Cheapest price (Ladekrone sensor)", title: "Title", show_list: "Show more stations", max_stations: "Show at most this many more stations", compact: "Compact (price, station and route only)" },
   },
 };
@@ -306,6 +314,7 @@ class LadekroneCard extends HTMLElement {
 
   _until(offer, f, t) {
     if (!offer.until) return "";
+    if (offer.next_price == null && offer.limited_hours) return t.openUntil(f.when(offer.until));
     return offer.next_price == null ? t.untilNone(f.when(offer.until)) : t.until(f.when(offer.until), f.euro(offer.next_price));
   }
 
@@ -315,6 +324,9 @@ class LadekroneCard extends HTMLElement {
 
   _note(offer, t) {
     const kind = offer.tariff;
+    if (kind === "own") {
+      return t.noteOwn(offer.tariff_name, offer.adhoc_price == null ? "" : this._fmt().euro(offer.adhoc_price));
+    }
     if (kind && kind !== "adHoc") {
       const label = offer.tariff_name || (t.tariff && t.tariff[kind]) || kind;
       return t.noteTariff(label);
@@ -339,7 +351,10 @@ class LadekroneCard extends HTMLElement {
 
   _total(offer, f, t, short = false) {
     if (offer.total_cost == null || !offer.charge_kwh) return "";
-    return (short ? t.totalShort : t.total)(f.whole(offer.charge_kwh), f.euro(offer.total_cost));
+    const total = (short ? t.totalShort : t.total)(f.whole(offer.charge_kwh), f.euro(offer.total_cost));
+    if (offer.detour_cost == null) return total;
+    const cost = f.euro(offer.detour_cost);
+    return short ? `${total} · ${t.detourShort(cost)}` : `${total}, ${t.detour(cost, f.one(offer.detour_km))}`;
   }
 
   _route(offer) {
