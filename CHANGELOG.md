@@ -4,6 +4,9 @@
 
 - **Aral pulse nicht mehr rund 21 % zu teuer.** Eco-Movement kennzeichnet die Preise von Aral als netto, obwohl die Mehrwertsteuer schon enthalten ist. Der Datensammler schlug sie ein zweites Mal auf: 0,96 € statt rund 0,80 €. Jetzt erkennt er das am Höchstpreis laut Preisliste. Meldet die Quelle später echte Nettopreise, rechnet er wieder normal. Der gemeldete Wert liegt weiter 1,5 ct über der Preisliste. Im Preisverlauf erscheint die Korrektur nicht als Preissenkung.
 - **Daten häufiger aktuell.** GitHub ließ die meisten stündlichen Läufe des Datensammlers aus, es blieben zwei bis sechs am Tag. Er hat jetzt vier Termine je Stunde und bricht sofort ab, solange die Daten jünger als 50 Minuten sind.
+- **Preisprüfung.** Nach jedem Lauf vergleicht der Datensammler die Preise je Ladenetz und meldet Auffälliges: Sprünge ab 15 % (mit Hinweis, wenn der Unterschied zur Mehrwertsteuer passt), vermutlich doppelt besteuerte Netze, einzelne Stationen weit neben dem Preis ihres Netzes und Preise außerhalb von 0,05 bis 1,50 €. Neue Befunde erscheinen als Warnung im Workflow, alle stehen in der Zusammenfassung und in `diag.json` (`price_checks`). Geändert wird kein Preis.
+- Datensammler: Der dynamische Feed von Tesla wird nicht mehr abgerufen. Er lieferte nur Statusmeldungen, keine Preise, und kostete 3 der rund 5,5 Minuten je Lauf. Die Preise der Supercharger kommen weiter aus dem statischen Angebot. Dynamische Feeds zählen jetzt nur noch, wenn sie in `sources.json` eingetragen sind; eine Abo-ID im Secret allein reicht nicht.
+- Datensammler: ladenetz.de und ladebusiness stehen nicht mehr als eigene Quellen „ohne Abo“ da. Ihre Angebote in der Mobilithek sind nicht öffentlich, und ihre rund 16.300 Stationen kommen samt Preisen schon über e-clearing.net.
 
 ## 0.9.5
 
