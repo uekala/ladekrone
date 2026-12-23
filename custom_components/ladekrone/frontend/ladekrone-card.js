@@ -55,6 +55,8 @@ const TEXT = {
     down: (d, c, p) => `Seit ${d} um ${c} ct günstiger (vorher ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh kosten hier etwa ${cost} €`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ ${cost} €`,
+    detour: (cost, km) => `dazu etwa ${cost} € Strom für ${km} km Hin- und Rückweg`,
+    detourShort: (cost) => `Umweg ≈ ${cost} €`,
     editor: { entity: "Günstigster Preis (Ladekrone-Sensor)", title: "Überschrift", show_list: "Weitere Stationen zeigen", max_stations: "Höchstens so viele weitere Stationen", compact: "Kompakt (nur Preis, Station und Route)" },
   },
   en: {
@@ -93,6 +95,8 @@ const TEXT = {
     down: (d, c, p) => `Down ${c} ct since ${d} (was ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh cost about ${cost} € here`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ ${cost} €`,
+    detour: (cost, km) => `plus about ${cost} € of energy for ${km} km there and back`,
+    detourShort: (cost) => `detour ≈ ${cost} €`,
     editor: { entity: "Cheapest price (Ladekrone sensor)", title: "Title", show_list: "Show more stations", max_stations: "Show at most this many more stations", compact: "Compact (price, station and route only)" },
   },
 };
@@ -339,7 +343,10 @@ class LadekroneCard extends HTMLElement {
 
   _total(offer, f, t, short = false) {
     if (offer.total_cost == null || !offer.charge_kwh) return "";
-    return (short ? t.totalShort : t.total)(f.whole(offer.charge_kwh), f.euro(offer.total_cost));
+    const total = (short ? t.totalShort : t.total)(f.whole(offer.charge_kwh), f.euro(offer.total_cost));
+    if (offer.detour_cost == null) return total;
+    const cost = f.euro(offer.detour_cost);
+    return short ? `${total} · ${t.detourShort(cost)}` : `${total}, ${t.detour(cost, f.one(offer.detour_km))}`;
   }
 
   _route(offer) {

@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- **Umweg einrechnen.** Mit deinem Verbrauch zählt Ladekrone auch den Strom für Hin- und Rückweg zu den Kosten der typischen Ladung. Eine nahe Station steht dann vor einer, die pro kWh etwas günstiger, aber weit weg ist. In der Web-App steckt das im Filter „Umweg“, in Home Assistant im Feld „Umweg einrechnen: Verbrauch“ (nur zusammen mit „Typische Ladung“). Die Strecke ist aus der Luftlinie plus 30 % geschätzt. Angebote tragen dann `detour_km` und `detour_cost`, und `ranked_by` heißt `total_cost_with_detour`.
 - **Web-App rechnet viel schneller.** Bei großem Umkreis stand die App nach jeder Auswahl spürbar still, am stärksten bei „Nach Entfernung“. Sie rechnete Tausende Stationen für jede Viertelstunde des nächsten Tages neu, auch wenn deren Preis sich gar nicht ändern kann. Die Ergebnisse sind dieselben.
 - **Web-App bei schlechter Verbindung.** Im Funkloch oder in der Tiefgarage wartete die App unbegrenzt. Jetzt zeigt sie nach wenigen Sekunden die zuletzt geladenen Preise mit einem Hinweis, ebenso bei einem Fehler des Servers. Nach einer Minute darf sie es wieder mit frischen Daten versuchen.
 - **Keine Preise vom falschen Ort.** Nach einem Ortswechsel standen die Preise des alten Orts unter dem neuen Namen, bis die Daten da waren.

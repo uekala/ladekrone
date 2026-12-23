@@ -4,6 +4,7 @@
 
 const TZ = "Europe/Berlin";
 const EARTH_RADIUS_KM = 6371.0088;
+const ROAD_FACTOR = 1.3; // Straße gegenüber Luftlinie, wie in pricing.py
 export const STEP_MS = 15 * 60 * 1000;
 export const HORIZON_STEPS = 96; // 24 Stunden in Viertelstunden
 export const TOP_OFFERS = 5;
@@ -348,11 +349,20 @@ export function chargeCost(price, kwh, powerKw) {
   return total;
 }
 
-const rankOf = (price, group, filters) =>
-  filters.chargeKwh > 0 ? chargeCost(price, filters.chargeKwh, group.kw) : price.kwh;
+/** Hin- und Rückweg in Straßenkilometern, geschätzt aus der Luftlinie (wie detour_km). */
+const detourKm = (distance) => 2 * distance * ROAD_FACTOR;
 
-/** Sortierwert eines Angebots: Kosten der Ladung, sonst der kWh-Preis. */
-export const offerRank = (offer) => (offer.totalCost != null ? offer.totalCost : offer.price.kwh);
+/** Strom für Hin- und Rückweg zum kWh-Preis der Station (wie detour_cost). */
+const detourCost = (price, distance, consumption) => ((detourKm(distance) * consumption) / 100) * price.kwh;
+
+const rankOf = (price, group, filters, distance) =>
+  filters.chargeKwh > 0
+    ? chargeCost(price, filters.chargeKwh, group.kw) + detourCost(price, distance, filters.consumption)
+    : price.kwh;
+
+/** Sortierwert eines Angebots: Kosten der Ladung samt Umweg, sonst der kWh-Preis. */
+export const offerRank = (offer) =>
+  offer.totalCost != null ? offer.totalCost + (offer.detourCost || 0) : offer.price.kwh;
 
 /** Vorheriger Preis und Datum der Änderung, wenn der Verlauf zum Preis passt (wie last_change). */
 export function lastChange(station, price) {
@@ -398,6 +408,7 @@ export function normalizeFilters(filters = {}) {
     operators: filters.operators || [],
     tariff: filters.tariff || "adhoc",
     chargeKwh: Number(filters.chargeKwh) > 0 ? Number(filters.chargeKwh) : 0,
+    consumption: Number(filters.consumption) > 0 ? Number(filters.consumption) : 0,
   };
 }
 
@@ -423,10 +434,11 @@ export function bestOffer(station, lat, lon, filters, local) {
   if (!operatorMatches(station, filters.operators)) return null;
   const prefer = TARIFF_POLICY[filters.tariff] || null;
   const state = station.bl ?? null;
+  const distance = distanceKm(lat, lon, station.la, station.lo);
   let best = null;
   for (const group of station.g || []) {
     if (!groupMatches(group, filters)) continue;
-    const rank = (candidate) => rankOf(candidate, group, filters);
+    const rank = (candidate) => rankOf(candidate, group, filters, distance);
     let price = prefer ? bestRate(station.x || [], group.x, local, state, prefer, rank) : null;
     if (price === null) price = bestRate(station.r || [], group.r, local, state, null, rank);
     if (price === null) continue;
@@ -440,7 +452,9 @@ export function bestOffer(station, lat, lon, filters, local) {
     }
   }
   if (best === null) return null;
-  const { price, group, value } = best;
+  const { price, group } = best;
+  const withCost = filters.chargeKwh > 0;
+  const withDetour = withCost && filters.consumption > 0;
   const [previousPrice, priceSince] = lastChange(station, price);
   return {
     stationId: station.id,
@@ -448,7 +462,7 @@ export function bestOffer(station, lat, lon, filters, local) {
     address: station.a || null,
     latitude: station.la,
     longitude: station.lo,
-    distanceKm: distanceKm(lat, lon, station.la, station.lo),
+    distanceKm: distance,
     price,
     powerKw: group.kw ?? null,
     current: group.c ?? null,
@@ -457,7 +471,9 @@ export function bestOffer(station, lat, lon, filters, local) {
     until: null,
     nextPrice: null,
     chargeKwh: filters.chargeKwh,
-    totalCost: filters.chargeKwh > 0 ? value : null,
+    totalCost: withCost ? chargeCost(price, filters.chargeKwh, group.kw) : null,
+    detourKm: withDetour ? detourKm(distance) : null,
+    detourCost: withDetour ? detourCost(price, distance, filters.consumption) : null,
     previousPrice,
     priceSince,
     merged: 1,
@@ -514,7 +530,8 @@ function siteKey(offer) {
     place,
     offer.current,
     offer.price.tariff,
-    round4(offerRank(offer)),
+    // ohne Umweg: Säulen eines Standorts liegen ein paar Meter auseinander
+    round4(offer.totalCost ?? offer.price.kwh),
     round4(offer.price.kwh),
   ]);
 }

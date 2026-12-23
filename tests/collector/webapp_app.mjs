@@ -6,7 +6,7 @@ const { shareUrl, parseShared, breakEvenKwh, loadTiles, priceLevels, buildPlaceI
 const { tilesForRadius, changesBetween } = await import(new URL("./pricing.js", appUrl).href);
 const base = "https://example.org/ladekrone/app/?alt=1#x";
 const place = { lat: 51.33456789, lon: 6.56712345, label: "Krefeld & Umgebung", gps: false };
-const filters = { radius: 25, power: 150, operator: "Netz A/B", connector: "ccs", tariff: "subscription", charge: 40 };
+const filters = { radius: 25, power: 150, operator: "Netz A/B", connector: "ccs", tariff: "subscription", charge: 40, detour: 18 };
 const url = shareUrl(base, place, filters);
 const plain = shareUrl(base, { ...place, gps: true, label: "In deiner Nähe" },
   { radius: 10, power: 0, operator: "", connector: "any", tariff: "adhoc", charge: 0 });
@@ -75,6 +75,7 @@ process.stdout.write(JSON.stringify({
   back: parseShared(new URL(url).search),
   defaults: parseShared(new URL(plain).search),
   near: shareUrl(base, place, { ...filters, charge: "near" }),
+  lonelyDetour: parseShared("?lat=51&lon=6&verbrauch=18").filters.detour,
   nearBack: parseShared("?lat=51&lon=6&kwh=near").filters.charge,
   levels: (() => {
     const level = priceLevels([0.39, 0.45, 0.49, 0.59, 0.69, 0.79]);
