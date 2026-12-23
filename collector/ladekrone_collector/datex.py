@@ -66,6 +66,12 @@ CONNECTORS = {
     "domesticF": "schuko",
 }
 DEFAULT_VAT = 19.0
+# Aral meldet 0,805 € als netto, laut Preisliste kostet es 0,79 € brutto: Der gemeldete Wert
+# darf den Höchstpreis leicht übersteigen, mit Aufschlag muss er klar darüber liegen.
+GROSS_TOLERANCE = 1.03
+DOUBLE_TAX_MARGIN = 1.01
+# Interne Markierung: Preis war schon brutto. Kommt nie in die Kacheln.
+TAX_FIXED = "_tax"
 
 
 class UnsupportedFormatError(ValueError):
@@ -366,7 +372,22 @@ def _gross(value: float, price: dict) -> float:
     return round(value, 4)
 
 
-def _component(price: Any) -> dict | None:
+def _already_gross(value: float, price: dict, limit: float | None) -> bool:
+    """Trägt ein als netto gemeldeter kWh-Preis die Mehrwertsteuer schon in sich?
+
+    ``limit`` ist der höchste Bruttopreis des Betreibers (``max_gross`` in sources.json).
+    Nur wenn der Aufschlag ihn überschreitet und der gemeldete Wert selbst dazu passt,
+    ist die Angabe falsch. Meldet die Quelle später echte Nettopreise, greift das nicht mehr.
+    """
+    return (
+        limit is not None
+        and price.get("taxIncluded") is False
+        and value <= limit * GROSS_TOLERANCE
+        and _gross(value, price) > limit * DOUBLE_TAX_MARGIN
+    )
+
+
+def _component(price: Any, limit: float | None = None) -> dict | None:
     if not isinstance(price, dict):
         return None
     kind = PRICE_TYPES.get(_enum(price.get("priceType")) or "", "other")
@@ -376,6 +397,9 @@ def _component(price: Any) -> dict | None:
             return None
         value = 0.0
     comp: dict[str, Any] = {"t": kind, "v": _gross(value, price)}
+    if kind == "kwh" and _already_gross(value, price, limit):
+        comp["v"] = round(value, 4)
+        comp[TAX_FIXED] = True
     cap = _num(price.get("priceCap"))
     if cap is not None:
         comp["cap"] = _gross(cap, price)
@@ -398,11 +422,14 @@ def _component(price: Any) -> dict | None:
     return comp
 
 
-def _rate(rate: dict) -> dict | None:
-    components = [c for c in map(_component, _as_list(rate.get("energyPrice"))) if c]
+def _rate(rate: dict, limit: float | None = None) -> dict | None:
+    components = [c for p in _as_list(rate.get("energyPrice")) if (c := _component(p, limit))]
     if not components:
         return None
+    fixed = [c.pop(TAX_FIXED, False) for c in components]
     result: dict[str, Any] = {"p": components}
+    if any(fixed):
+        result[TAX_FIXED] = True
     currencies = [c for c in _as_list(rate.get("applicableCurrency")) if isinstance(c, str)]
     if currencies and currencies[0] != "EUR":
         result["cur"] = currencies[0]
@@ -446,7 +473,7 @@ def _energy_rates(holder: dict, rate_index: dict[str, dict]) -> list[dict]:
     return found
 
 
-def _classify(raw_rates: list[dict]) -> tuple[list[dict], list[dict]]:
+def _classify(raw_rates: list[dict], limit: float | None = None) -> tuple[list[dict], list[dict]]:
     """Trennt Ad-hoc-Tarife von veröffentlichten Zusatztarifen.
 
     Ad-hoc bleibt ohne Zusatzfelder, damit bestehende Kacheln gleich bleiben.
@@ -455,7 +482,7 @@ def _classify(raw_rates: list[dict]) -> tuple[list[dict], list[dict]]:
     adhoc: list[dict] = []
     extra: list[dict] = []
     for raw in raw_rates:
-        parsed = _rate(raw)
+        parsed = _rate(raw, limit)
         if not parsed:
             continue
         policy = _enum(raw.get("ratePolicy")) or "adHoc"
@@ -600,6 +627,7 @@ def _station(
     source: str,
     rate_index: dict[str, dict],
     updates: RateUpdates | None = None,
+    max_gross: dict[str, dict[str, float]] | None = None,
 ) -> tuple[dict, set[str]] | None:
     coords = _coordinates(station.get("locationReference")) or _coordinates(
         site.get("locationReference")
@@ -615,7 +643,8 @@ def _station(
     brand = _text(site.get("brand"))
     address = _address(station.get("locationReference")) or _address(site.get("locationReference"))
 
-    station_adhoc, station_extra = _classify(_energy_rates(station, rate_index))
+    limits = (max_gross or {}).get(operator or "") or {}
+    station_rates = _energy_rates(station, rate_index)
     rates: list[dict] = []
     extras: list[dict] = []
     rate_pos: dict[str, int] = {}
@@ -639,11 +668,14 @@ def _station(
         evse = _external_id(point, "evseId")
         if evse:
             evse_ids.add(evse.replace("*", "").replace(" ", "").upper())
+        current = _enum(point.get("currentType"))
+        limit = limits.get(current or "")
+        station_adhoc, station_extra = _classify(station_rates, limit)
         raw_rates = _energy_rates(point, rate_index)
         if updates:
             raw_rates += _orphan_rates(point.get("idG"), updates, rate_index)
         if raw_rates:
-            adhoc, extra = _classify(raw_rates)
+            adhoc, extra = _classify(raw_rates, limit)
             if not adhoc:
                 adhoc = station_adhoc
             if not extra:
@@ -652,7 +684,6 @@ def _station(
             adhoc, extra = station_adhoc, station_extra
         rate_refs = tuple(sorted(register(rates, rate_pos, r) for r in adhoc))
         extra_refs = tuple(sorted(register(extras, extra_pos, r) for r in extra))
-        current = _enum(point.get("currentType"))
         power = _point_power_kw(point)
         connectors = tuple(_point_connectors(point))
         key = (current, power, connectors, rate_refs, extra_refs)
@@ -691,6 +722,8 @@ def _station(
         record["b"] = brand
     if address:
         record["a"] = address
+    if any([rate.pop(TAX_FIXED, False) for rate in [*rates, *extras]]):
+        record[TAX_FIXED] = True
     if rates:
         record["r"] = rates
     if extras:
@@ -714,12 +747,18 @@ def iter_publications(document: Any) -> Iterator[dict]:
 
 
 def parse_document(
-    document: Any, source: str, updates: RateUpdates | None = None
+    document: Any,
+    source: str,
+    updates: RateUpdates | None = None,
+    max_gross: dict[str, dict[str, float]] | None = None,
 ) -> list[tuple[dict, set[str]]]:
     """Wandelt ein geparstes JSON-Dokument in Stationsdatensätze um.
 
     ``updates`` sind optionale Preisaktualisierungen aus den dynamischen Daten
     desselben Betreibers; sie haben Vorrang vor den statischen Preisen.
+    ``max_gross`` nennt je Betreiber und Stromart den höchsten Bruttopreis, um falsch
+    als netto gemeldete Preise zu erkennen. Betroffene Datensätze tragen ``TAX_FIXED``,
+    bis der Preisverlauf sie verarbeitet hat.
     """
     publications = list(iter_publications(document))
     rate_index = {
@@ -740,7 +779,7 @@ def parse_document(
                     continue
                 for station in _as_list(site.get("energyInfrastructureStation")):
                     if isinstance(station, dict):
-                        parsed = _station(station, site, source, rate_index, updates)
+                        parsed = _station(station, site, source, rate_index, updates, max_gross)
                         if parsed:
                             stations.append(parsed)
     return stations
