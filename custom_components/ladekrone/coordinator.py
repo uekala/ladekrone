@@ -165,7 +165,7 @@ def evaluate(
 
 class LadekroneCoordinator(DataUpdateCoordinator[LadekroneData]):
     """Lädt die Kacheln selten neu und wertet die Preise alle paar Minuten aus,
-    damit tageszeitabhängige Preise (z. B. Tesla-Nachttarif) rechtzeitig wechseln."""
+    damit tageszeitabhängige Preise (z. B. Nachttarife) rechtzeitig wechseln."""
 
     config_entry: ConfigEntry
 

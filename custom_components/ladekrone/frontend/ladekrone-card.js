@@ -51,8 +51,6 @@ const TEXT = {
     noteOwn: (name, p) => `${name} · dein Tarif, ohne dessen Gebühren.${p ? ` Ad hoc kostet es hier ${p} €.` : ""}`,
     old: (d) => `Preis vom ${d}. Ob er noch gilt, ist offen.`,
     oldShort: (d) => `Preis vom ${d}`,
-    tesla: "Supercharger-Preise laut AFIR, in der Tesla-App kann der Preis abweichen.",
-    supercharger: (city) => `Supercharger ${city}`.trim(),
     up: (d, c, p) => `Seit ${d} um ${c} ct teurer (vorher ${p} €)`,
     down: (d, c, p) => `Seit ${d} um ${c} ct günstiger (vorher ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh kosten hier etwa ${cost} €`,
@@ -93,8 +91,6 @@ const TEXT = {
     noteOwn: (name, p) => `${name} · your tariff, without its fees.${p ? ` Ad hoc it costs ${p} € here.` : ""}`,
     old: (d) => `Price from ${d}. It may no longer apply.`,
     oldShort: (d) => `Price from ${d}`,
-    tesla: "Supercharger prices as reported under AFIR; the Tesla app may show a different price.",
-    supercharger: (city) => `Supercharger ${city}`.trim(),
     up: (d, c, p) => `Up ${c} ct since ${d} (was ${p} €)`,
     down: (d, c, p) => `Down ${c} ct since ${d} (was ${p} €)`,
     total: (kwh, cost) => `${kwh} kWh cost about ${cost} € here`,
@@ -202,9 +198,6 @@ function splitAddress(address) {
   const last = parts.length > 1 ? parts.pop() : "";
   return { street: parts.join(", "), city: last.replace(/^\d{4,5}\s+/, "") };
 }
-
-// Superchargern gibt Tesla keinen eigenen Namen, „Tesla, Inc.“ sagt nichts: Ort statt Firma.
-const isTesla = (offer) => /^tesla\b/i.test(offer?.operator || "");
 
 const has = (state) => state && !["unknown", "unavailable", ""].includes(state.state);
 
@@ -318,10 +311,6 @@ class LadekroneCard extends HTMLElement {
     return offer.next_price == null ? t.untilNone(f.when(offer.until)) : t.until(f.when(offer.until), f.euro(offer.next_price));
   }
 
-  _name(offer, t) {
-    return isTesla(offer) ? t.supercharger(splitAddress(offer.address).city) : offer.operator || t.unknown;
-  }
-
   _note(offer, t) {
     const kind = offer.tariff;
     if (kind === "own") {
@@ -411,8 +400,8 @@ class LadekroneCard extends HTMLElement {
         ${compact && (best.tariff || "adHoc") === "adHoc" ? "" : `<p class="price-note">${esc(this._note(best, t))}</p>`}
         ${old ? `<p class="price-old">${esc(t.old(old))}</p>` : ""}
         ${trend ? `<p class="trend ${trend.up ? "up" : "down"}">${trend.up ? "▲" : "▼"} ${esc(trend.text)}</p>` : ""}
-        <p class="who">${esc(this._name(best, t))}</p>
-        <p class="addr">${esc((isTesla(best) ? [street] : [street, city]).filter(Boolean).join(", "))}</p>
+        <p class="who">${esc(best.operator || t.unknown)}</p>
+        <p class="addr">${esc([street, city].filter(Boolean).join(", "))}</p>
         <ul class="facts">${this._facts(best, f, t).slice(0, compact ? 2 : undefined).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
         ${until ? `<p class="until">${esc(until)}</p>` : ""}
         ${fees && !compact ? `<p class="fees">${esc(fees)}</p>` : ""}
@@ -424,7 +413,7 @@ class LadekroneCard extends HTMLElement {
 
       if (has(ahead) && ahead.attributes.now === false && Number(ahead.state) < best.price - 1e-9) {
         const o = ahead.attributes;
-        const where = isTesla(o) ? this._name(o, t) : [o.operator || t.unknown, splitAddress(o.address).city].filter(Boolean).join(", ");
+        const where = [o.operator || t.unknown, splitAddress(o.address).city].filter(Boolean).join(", ");
         body += `<aside class="later">${CLOCK}
           <strong>${esc(t.later(f.euro(Number(ahead.state))))}</strong>
           <p>${esc(t.laterAt(f.when(o.from), o.until ? f.when(o.until, o.from) : "", where, f.one(o.distance_km ?? 0)))}</p>
@@ -446,7 +435,7 @@ class LadekroneCard extends HTMLElement {
           const id = `${o.latitude},${o.longitude}`;
           return `<li><details data-key="${esc(id)}"${open.has(id) ? " open" : ""}>
             <summary>
-              <span class="op">${esc(this._name(o, t))}</span>
+              <span class="op">${esc(o.operator || t.unknown)}</span>
               <span class="p">${f.euro(o.price)}<small>€/kWh</small></span>
               <span class="sub">${esc(head)}</span>
               ${where ? `<span class="sub place">${esc(where)}</span>` : ""}
@@ -466,7 +455,6 @@ class LadekroneCard extends HTMLElement {
       }
     }
 
-    const tesla = has(main) && [main.attributes, ...(main.attributes.offers || [])].some(isTesla);
     const summary = has(count) && has(main)
       ? `<p>${esc(t.summary(f.whole(count.attributes.with_price ?? 0), f.whole(Number(count.state))))}</p>` : "";
 
@@ -474,7 +462,7 @@ class LadekroneCard extends HTMLElement {
       <ha-card>
         <div class="bar"><span class="brand">${CROWN}${esc(title)}</span>${stand}</div>
         ${body}
-        <div class="foot"${this._config.compact ? " hidden" : ""}>${summary}<p>${esc(has(main) ? this._note(main.attributes, t) : t.adhoc)}</p>${tesla ? `<p>${esc(t.tesla)}</p>` : ""}</div>
+        <div class="foot"${this._config.compact ? " hidden" : ""}>${summary}<p>${esc(has(main) ? this._note(main.attributes, t) : t.adhoc)}</p></div>
       </ha-card>`;
 
     this.shadowRoot.querySelectorAll("[data-more]").forEach((button) =>

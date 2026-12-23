@@ -34,7 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LadekroneConfigEntry) ->
 
         @callback
         def _operators_changed(event: Event[EventStateChangedData]) -> None:
-            # Neue Ladenetze in der Liste (z. B. erste MultiPass-Ladung bei EnBW)
+            # Neue Ladenetze in der Liste (z. B. erste Ladung mit der Ladekarte bei EnBW)
             if coordinator.operators_changed():
                 hass.async_create_task(coordinator.async_request_refresh())
 
