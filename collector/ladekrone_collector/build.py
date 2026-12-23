@@ -301,6 +301,8 @@ def _report_prices(findings: list[dict[str, Any]]) -> None:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         for text in new[:MAX_PRICE_WARNINGS]:
             print(f"::warning title=Auffälliger Preis::{_escape_annotation(text)}")
+        if (rest := len(new) - MAX_PRICE_WARNINGS) > 0:
+            print(f"::warning title=Auffällige Preise::{rest} weitere in der Zusammenfassung")
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
