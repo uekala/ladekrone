@@ -77,6 +77,7 @@ Seit Home Assistant 2026.11 ist HACS als **Marketplace** eingebaut. Ladekrone st
 | Stecker | Alle, CCS, Typ 2 oder CHAdeMO |
 | Preis | Ad-hoc, oder Vertrag bzw. Abo, wenn der Betreiber diesen Tarif in der Mobilithek veröffentlicht. Sonst gilt der Ad-hoc-Preis und ist als solcher gekennzeichnet |
 | Typische Ladung | Optional, in kWh. Dann richtet sich die Rangfolge nach den Kosten dieser Ladung: Energie, Startgebühr und Zeitgebühr. Die Ladedauer für die Zeitgebühr wird aus der Leistung des Ladepunkts geschätzt; lädt dein Auto langsamer, wird es teurer. Leer = Rangfolge nach kWh-Preis |
+| Umweg einrechnen: Verbrauch | Optional, in kWh/100 km, nur mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg, zum Preis der jeweiligen Station. Die Strecke ist aus der Luftlinie plus 30 % geschätzt. Leer = Umweg zählt nicht |
 | Preisgrenze für „Jetzt günstig“ | Optional, in €/kWh, für den Binärsensor „Jetzt günstig“ |
 | Nur diese Ladenetze | Optional, kommagetrennt, z. B. `Tesla` oder `EnBW, Ionity` |
 | Ladenetze aus Entität | Optional: Liest weitere Ladenetze aus dem Attribut `operators` einer Entität (Liste aus Namen oder aus Einträgen mit `name`), z. B. `sensor.ladecockpit_multipass` aus [Ladecockpit](https://github.com/uekala/ladecockpit) mit den Ladenetzen, an denen Tesla MultiPass schon funktioniert hat. Die Liste wächst mit, es zählen alle Stationen dieser Netze. Solange kein Ladenetz bekannt ist, wird nichts vorgeschlagen |
@@ -95,7 +96,7 @@ Alles lässt sich später über **Konfigurieren** ändern.
 | Datenstand | Zeitpunkt der letzten Datenaufbereitung (Diagnose) |
 | Jetzt günstig (Binärsensor) | Mit Preisgrenze: an, solange der günstigste Preis höchstens so hoch ist. Ohne Preisgrenze: an, solange es in den nächsten 24 Stunden nicht günstiger wird. Attribute: `mode`, `price_limit`, `price`, `operator`, `address`, `distance_km`, `latitude`, `longitude` |
 
-Mit „Typische Ladung“ tragen die Angebote zusätzlich `charge_kwh`, `total_cost` (Kosten der Ladung) und `effective_price` (Kosten je kWh); `ranked_by` nennt dann `total_cost`. Hat sich der reguläre Preis einer Station geändert, stehen `previous_price` und `price_since` (Datum der Änderung) dabei. Der Verlauf beginnt mit Version 0.9.
+Mit „Typische Ladung“ tragen die Angebote zusätzlich `charge_kwh`, `total_cost` (Kosten der Ladung) und `effective_price` (Kosten je kWh); `ranked_by` nennt dann `total_cost`. Zählt auch der Umweg, kommen `detour_km` und `detour_cost` dazu, und `ranked_by` heißt `total_cost_with_detour`. Hat sich der reguläre Preis einer Station geändert, stehen `previous_price` und `price_since` (Datum der Änderung) dabei. Der Verlauf beginnt mit Version 0.9.
 
 ## Blueprints
 

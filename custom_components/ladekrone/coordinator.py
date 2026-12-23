@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_CHARGE_KWH,
     CONF_CONNECTOR,
+    CONF_CONSUMPTION,
     CONF_CURRENT,
     CONF_DATA_URL,
     CONF_LOCATION,
@@ -94,6 +95,7 @@ class SearchSettings:
                 only_listed=operators_entity is not None,
                 tariff=config.get(CONF_TARIFF) or "adhoc",
                 charge_kwh=float(config.get(CONF_CHARGE_KWH) or 0),
+                consumption=float(config.get(CONF_CONSUMPTION) or 0),
             ),
             data_url=str(config.get(CONF_DATA_URL) or DEFAULT_DATA_URL).rstrip("/"),
             location_entity=config.get(CONF_LOCATION_ENTITY) or None,

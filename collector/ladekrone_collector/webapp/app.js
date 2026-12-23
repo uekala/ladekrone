@@ -63,7 +63,7 @@ const state = {
   place: null, // {lat, lon, label, gps}
   shown: null, // Ort, zu dem die Ergebnisse auf der Seite gehören
   located: 0, // wann der eigene Standort zuletzt bestimmt wurde
-  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, ...store.get("filters", {}) },
+  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0, ...store.get("filters", {}) },
   quarter: null,
   offline: false,
   check: null, // Preise für den Tarif-Vergleich des Gewinners
@@ -312,7 +312,10 @@ function oldPriceDate(price) {
 
 function totalText(offer, short = false) {
   if (offer.totalCost == null || !offer.chargeKwh) return "";
-  return (short ? T.totalShort : T.total)(whole.format(offer.chargeKwh), euro.format(offer.totalCost));
+  const total = (short ? T.totalShort : T.total)(whole.format(offer.chargeKwh), euro.format(offer.totalCost));
+  if (offer.detourCost == null) return total;
+  const cost = euro.format(offer.detourCost);
+  return short ? `${total} · ${T.detourShort(cost)}` : `${total}, ${T.detour(cost, one.format(offer.detourKm))}`;
 }
 
 function trendText(offer) {
@@ -477,6 +480,8 @@ function syncFilterControls() {
   $("f-tariff").value = f.tariff || "adhoc";
   $("f-charge").value = String(f.charge || 0);
   $("f-charge").classList.toggle("set", Boolean(f.charge));
+  $("f-detour").value = String(f.detour || 0);
+  $("f-detour").classList.toggle("set", f.detour > 0);
   $("f-radius").classList.toggle("set", f.radius !== 10);
   $("f-power").classList.toggle("set", f.power > 0);
   $("f-operator").classList.toggle("set", Boolean(f.operator));
@@ -551,6 +556,7 @@ function renderResults(place, loaded) {
     operators: f.operator ? [f.operator] : [],
     tariff: f.tariff || "adhoc",
     chargeKwh: near ? 0 : f.charge || 0,
+    consumption: f.detour || 0,
   };
   const found = evaluate(loaded.stations, place.lat, place.lon, f.radius, filters, now, SHOWN + 1, near);
   const { outlook, count } = found;
@@ -754,6 +760,7 @@ export function shareUrl(base, place, filters) {
   if (filters.connector !== "any") q.set("stecker", filters.connector);
   if ((filters.tariff || "adhoc") !== "adhoc") q.set("tarif", filters.tariff);
   if (filters.charge > 0 || filters.charge === "near") q.set("kwh", String(filters.charge));
+  if (filters.charge > 0 && filters.detour > 0) q.set("verbrauch", String(filters.detour));
   return url.toString();
 }
 
@@ -764,6 +771,7 @@ export function parseShared(search) {
   const lon = Number(q.get("lon") || NaN);
   if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return null;
   const pick = (key, allowed, fallback) => (allowed.includes(q.get(key)) ? q.get(key) : fallback);
+  const charge = q.get("kwh") === "near" ? "near" : Number(pick("kwh", ["0", "20", "40", "60", "80"], "0"));
   return {
     place: { lat, lon, label: (q.get("ort") || T.sharedSearch).slice(0, 80), gps: false },
     filters: {
@@ -772,7 +780,8 @@ export function parseShared(search) {
       operator: (q.get("netz") || "").slice(0, 80),
       connector: pick("stecker", ["any", "ccs", "type2", "chademo"], "any"),
       tariff: pick("tarif", ["adhoc", "contract", "subscription"], "adhoc"),
-      charge: q.get("kwh") === "near" ? "near" : Number(pick("kwh", ["0", "20", "40", "60", "80"], "0")),
+      charge,
+      detour: charge > 0 ? Number(pick("verbrauch", ["0", "15", "18", "21", "25"], "0")) : 0,
     },
   };
 }
@@ -986,9 +995,10 @@ function setupSearch() {
 }
 
 function setupFilters() {
-  const bind = (id, key, parse) =>
+  const bind = (id, key, parse, also = () => {}) =>
     $(id).addEventListener("change", (event) => {
       state.filters[key] = parse(event.target.value);
+      also(state.filters);
       store.set("filters", state.filters);
       render();
     });
@@ -997,7 +1007,12 @@ function setupFilters() {
   bind("f-operator", "operator", String);
   bind("f-connector", "connector", String);
   bind("f-tariff", "tariff", String);
-  bind("f-charge", "charge", (value) => (value === "near" ? "near" : Number(value)));
+  bind("f-charge", "charge", (value) => (value === "near" ? "near" : Number(value)), (f) => {
+    if (!(f.charge > 0)) f.detour = 0; // der Umweg zählt nur mit den Kosten einer Ladung
+  });
+  bind("f-detour", "detour", Number, (f) => {
+    if (f.detour > 0 && !(f.charge > 0)) f.charge = 40;
+  });
   $("filters-toggle").addEventListener("click", () => {
     const box = $("filters");
     box.hidden = !box.hidden;
@@ -1012,7 +1027,7 @@ function setupFilters() {
   });
   $("winner").addEventListener("click", (event) => {
     if (event.target.closest("[data-reset]")) {
-      Object.assign(state.filters, { power: 0, operator: "", connector: "any", tariff: "adhoc", charge: 0 });
+      Object.assign(state.filters, { power: 0, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0 });
     } else {
       const button = event.target.closest("[data-radius]");
       if (!button) return;

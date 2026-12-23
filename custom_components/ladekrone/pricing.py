@@ -21,6 +21,8 @@ from .holidays import holiday_name, is_special_day
 
 LOCAL_TZ = ZoneInfo("Europe/Berlin")
 EARTH_RADIUS_KM = 6371.0088
+# Straßen sind im Schnitt etwa 30 % länger als die Luftlinie
+ROAD_FACTOR = 1.3
 STEP = timedelta(minutes=15)
 HORIZON = timedelta(hours=24)
 
@@ -55,6 +57,9 @@ class Filters:
     # Größe einer typischen Ladung in kWh. Größer 0: Rangfolge nach den Kosten
     # dieser Ladung (Energie, Startgebühr, Zeitgebühr) statt nach dem kWh-Preis.
     charge_kwh: float = 0
+    # Verbrauch in kWh/100 km. Größer 0 (und mit charge_kwh): Auch der Strom für
+    # Hin- und Rückweg zählt, siehe detour_cost.
+    consumption: float = 0
 
 
 @dataclass
@@ -90,6 +95,9 @@ class Offer:
     next_price: float | None = None
     charge_kwh: float = 0
     total_cost: float | None = None
+    # Strom für Hin- und Rückweg, geschätzt; nur mit Filters.consumption
+    detour_km: float | None = None
+    detour_cost: float | None = None
     # Letzte Preisänderung laut Verlauf des Datensammlers
     previous_price: float | None = None
     price_since: str | None = None
@@ -98,8 +106,10 @@ class Offer:
 
     @property
     def rank(self) -> float:
-        """Sortierwert: Kosten der Ladung, sonst der kWh-Preis."""
-        return self.total_cost if self.total_cost is not None else self.price.kwh
+        """Sortierwert: Kosten der Ladung samt Umweg, sonst der kWh-Preis."""
+        if self.total_cost is None:
+            return self.price.kwh
+        return self.total_cost + (self.detour_cost or 0)
 
     def as_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -123,6 +133,9 @@ class Offer:
             data["charge_kwh"] = self.charge_kwh
             data["total_cost"] = round(self.total_cost, 2)
             data["effective_price"] = round(self.total_cost / self.charge_kwh, 3)
+        if self.detour_cost is not None and self.detour_km is not None:
+            data["detour_km"] = round(self.detour_km, 1)
+            data["detour_cost"] = round(self.detour_cost, 2)
         if self.merged > 1:
             data["stations"] = self.merged
         if self.previous_price is not None:
@@ -358,9 +371,20 @@ def last_change(station: dict, price: Price) -> tuple[float | None, str | None]:
         return None, None
 
 
-def _rank(price: Price, group: dict, filters: Filters) -> float:
+def detour_km(distance: float) -> float:
+    """Hin- und Rückweg in Straßenkilometern, geschätzt aus der Luftlinie."""
+    return 2 * distance * ROAD_FACTOR
+
+
+def detour_cost(price: Price, distance: float, consumption: float) -> float:
+    """Strom für Hin- und Rückweg zum kWh-Preis der Station: Dort wird er nachgeladen."""
+    return detour_km(distance) * consumption / 100 * price.kwh
+
+
+def _rank(price: Price, group: dict, filters: Filters, distance: float) -> float:
     if filters.charge_kwh > 0:
-        return charge_cost(price, filters.charge_kwh, group.get("kw"))
+        cost = charge_cost(price, filters.charge_kwh, group.get("kw"))
+        return cost + detour_cost(price, distance, filters.consumption)
     return price.kwh
 
 
@@ -478,6 +502,7 @@ def best_offer(
         return None
     prefer = TARIFF_POLICIES.get(filters.tariff)
     state = station.get("bl")
+    distance = distance_km(lat, lon, station["la"], station["lo"])
     best: tuple[Price, dict, float] | None = None
     for group in station.get("g", []):
         if not _group_matches(group, filters):
@@ -485,7 +510,7 @@ def best_offer(
         price = None
 
         def rank(candidate: Price, group: dict = group) -> float:
-            return _rank(candidate, group, filters)
+            return _rank(candidate, group, filters, distance)
 
         if prefer:
             price = _best_indexed(
@@ -506,7 +531,9 @@ def best_offer(
             best = (price, group, value)
     if best is None:
         return None
-    price, group, value = best
+    price, group, _value = best
+    with_cost = filters.charge_kwh > 0
+    with_detour = with_cost and filters.consumption > 0
     previous, since = last_change(station, price)
     return Offer(
         station_id=station["id"],
@@ -514,14 +541,16 @@ def best_offer(
         address=station.get("a"),
         latitude=station["la"],
         longitude=station["lo"],
-        distance_km=distance_km(lat, lon, station["la"], station["lo"]),
+        distance_km=distance,
         price=price,
         power_kw=group.get("kw"),
         current=group.get("c"),
         connectors=list(group.get("k", [])),
         points=group.get("n", 0),
         charge_kwh=filters.charge_kwh,
-        total_cost=value if filters.charge_kwh > 0 else None,
+        total_cost=charge_cost(price, filters.charge_kwh, group.get("kw")) if with_cost else None,
+        detour_km=detour_km(distance) if with_detour else None,
+        detour_cost=detour_cost(price, distance, filters.consumption) if with_detour else None,
         previous_price=previous,
         price_since=since,
     )
@@ -572,7 +601,8 @@ def _site_key(offer: Offer) -> tuple:
         place,
         offer.current,
         offer.price.tariff,
-        round(offer.rank, 4),
+        # ohne Umweg: Säulen eines Standorts liegen ein paar Meter auseinander
+        round(offer.price.kwh if offer.total_cost is None else offer.total_cost, 4),
         round(offer.price.kwh, 4),
     )
 

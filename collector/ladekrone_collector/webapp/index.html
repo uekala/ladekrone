@@ -107,6 +107,15 @@
           <option value="near">Nach Entfernung</option>
         </select>
       </label>
+      <label class="filter"><span data-t="l-detour">Umweg</span>
+        <select id="f-detour" aria-label="Umweg einrechnen">
+          <option value="0">Nicht einrechnen</option>
+          <option value="15">Mit 15 kWh/100 km</option>
+          <option value="18">Mit 18 kWh/100 km</option>
+          <option value="21">Mit 21 kWh/100 km</option>
+          <option value="25">Mit 25 kWh/100 km</option>
+        </select>
+      </label>
     </div>
     <div class="map" id="map" hidden></div>
     <p class="note" id="map-note" role="status" hidden></p>
