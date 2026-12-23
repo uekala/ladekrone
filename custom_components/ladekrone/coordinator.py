@@ -28,6 +28,7 @@ from .const import (
     CONF_MIN_POWER,
     CONF_OPERATORS,
     CONF_OPERATORS_ENTITY,
+    CONF_OWN_TARIFFS,
     CONF_PRICE_LIMIT,
     CONF_TARIFF,
     DEFAULT_DATA_URL,
@@ -52,6 +53,7 @@ from .pricing import (
     find_offers,
     future_steps,
     merge_sites,
+    parse_own_tariffs,
     stations_in_radius,
     tiles_for_radius,
 )
@@ -96,6 +98,7 @@ class SearchSettings:
                 tariff=config.get(CONF_TARIFF) or "adhoc",
                 charge_kwh=float(config.get(CONF_CHARGE_KWH) or 0),
                 consumption=float(config.get(CONF_CONSUMPTION) or 0),
+                own_tariffs=parse_own_tariffs(config.get(CONF_OWN_TARIFFS)),
             ),
             data_url=str(config.get(CONF_DATA_URL) or DEFAULT_DATA_URL).rstrip("/"),
             location_entity=config.get(CONF_LOCATION_ENTITY) or None,

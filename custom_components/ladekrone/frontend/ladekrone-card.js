@@ -47,6 +47,7 @@ const TEXT = {
     adhoc: "Ad-hoc-Preis · ohne Vertrag. Dein Preis mit Ladekarte oder Abo kann abweichen.",
     tariff: { contract: "Vertragstarif", subscription: "Abo" },
     noteTariff: (label) => `${label} · vom Betreiber veröffentlicht. Wo er fehlt, gilt der Ad-hoc-Preis.`,
+    noteOwn: (name, p) => `${name} · dein Tarif, ohne dessen Gebühren.${p ? ` Ad hoc kostet es hier ${p} €.` : ""}`,
     old: (d) => `Preis vom ${d}. Ob er noch gilt, ist offen.`,
     oldShort: (d) => `Preis vom ${d}`,
     tesla: "Supercharger-Preise laut AFIR, in der Tesla-App kann der Preis abweichen.",
@@ -87,6 +88,7 @@ const TEXT = {
     adhoc: "Ad-hoc price · without a contract. Your charging card or subscription price may differ.",
     tariff: { contract: "Contract tariff", subscription: "Subscription" },
     noteTariff: (label) => `${label} · published by the operator. Where it is missing, the ad-hoc price applies.`,
+    noteOwn: (name, p) => `${name} · your tariff, without its fees.${p ? ` Ad hoc it costs ${p} € here.` : ""}`,
     old: (d) => `Price from ${d}. It may no longer apply.`,
     oldShort: (d) => `Price from ${d}`,
     tesla: "Supercharger prices as reported under AFIR; the Tesla app may show a different price.",
@@ -319,6 +321,9 @@ class LadekroneCard extends HTMLElement {
 
   _note(offer, t) {
     const kind = offer.tariff;
+    if (kind === "own") {
+      return t.noteOwn(offer.tariff_name, offer.adhoc_price == null ? "" : this._fmt().euro(offer.adhoc_price));
+    }
     if (kind && kind !== "adHoc") {
       const label = offer.tariff_name || (t.tariff && t.tariff[kind]) || kind;
       return t.noteTariff(label);

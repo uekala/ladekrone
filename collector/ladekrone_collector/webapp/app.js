@@ -351,8 +351,13 @@ function renderTariffCheck(offer, adhoc) {
   </aside>`;
 }
 
+const adhocText = (offer) => (offer.adhocKwh == null ? "" : euro.format(offer.adhocKwh));
+
 function priceNote(offer) {
   const kind = offer.price.tariff;
+  if (kind === "own") {
+    return `<p class="price-note"><strong>${esc(offer.price.tariffName)}</strong>${esc(T.ownNote(adhocText(offer)))}</p>`;
+  }
   if (kind && kind !== "adHoc") {
     const label = offer.price.tariffName || { contract: T.contract, subscription: T.subscription }[kind] || kind;
     return `<p class="price-note"><strong>${esc(label)}</strong>${esc(T.tariffNote)}</p>`;
@@ -425,6 +430,7 @@ function renderList(offers, level = () => null) {
         <span class="p">${levelDot(level(o.price.kwh))}${euro.format(o.price.kwh)}<small>€/kWh</small></span>
         <span class="sub">${esc(head)}</span>
         ${where ? `<span class="sub addr">${esc(where)}</span>` : ""}
+        ${o.price.tariff === "own" ? `<span class="change">${esc(T.ownShort(o.price.tariffName, adhocText(o)))}</span>` : ""}
         ${o.until ? `<span class="change">${esc(untilText(o))}</span>` : ""}
         ${oldPriceDate(o.price) ? `<span class="change old">${esc(T.oldShort(oldPriceDate(o.price)))}</span>` : ""}
         ${totalText(o, true) ? `<span class="change old">${esc(totalText(o, true))}</span>` : ""}
@@ -557,6 +563,7 @@ function renderResults(place, loaded) {
     tariff: f.tariff || "adhoc",
     chargeKwh: near ? 0 : f.charge || 0,
     consumption: f.detour || 0,
+    ownTariffs: ownTariffs(),
   };
   const found = evaluate(loaded.stations, place.lat, place.lon, f.radius, filters, now, SHOWN + 1, near);
   const { outlook, count } = found;
@@ -576,7 +583,7 @@ function renderResults(place, loaded) {
   if (offers[0].price.tariff !== "adHoc") {
     // Zum Vergleich: der Ad-hoc-Preis an derselben Station
     const same = loaded.stations.filter((s) => s.id === offers[0].stationId);
-    const plain = evaluate(same, place.lat, place.lon, f.radius, { ...filters, tariff: "adhoc", chargeKwh: 0 }, now, 0);
+    const plain = evaluate(same, place.lat, place.lon, f.radius, { ...filters, tariff: "adhoc", chargeKwh: 0, ownTariffs: [] }, now, 0);
     adhoc = plain.offers.find((o) => o.stationId === offers[0].stationId) || null;
   }
   state.check = adhoc ? { adhoc: adhoc.price.kwh, tariff: offers[0].price.kwh } : null;
@@ -994,6 +1001,65 @@ function setupSearch() {
   input.addEventListener("blur", () => setTimeout(() => document.activeElement !== input && close(), 150));
 }
 
+// ---------------------------------------------------------------------------
+// Eigene Tarife (nur auf diesem Gerät, nie im Teilen-Link)
+// ---------------------------------------------------------------------------
+
+const MAX_OWN_TARIFFS = 10;
+const splitNames = (text) => text.split(",").map((part) => part.trim()).filter(Boolean);
+
+/** Prüft einen eigenen Tarif; null, wenn Name oder Preis nicht passen. */
+export function cleanTariff(raw) {
+  const name = String(raw?.name ?? "").trim().slice(0, 40);
+  const kwh = Number(String(raw?.kwh ?? "").replace("€", "").replace(",", ".").trim() || NaN);
+  if (!name || !(kwh >= 0.01 && kwh <= 2)) return null;
+  let networks = Array.isArray(raw.networks) ? raw.networks.map(String) : splitNames(String(raw.networks ?? ""));
+  if (networks.some((n) => ["alle", "all"].includes(n.toLowerCase()))) networks = [];
+  return { name, kwh, networks, current: ["ac", "dc"].includes(raw.current) ? raw.current : "any" };
+}
+
+function ownTariffs() {
+  const list = store.get("tariffs", []);
+  return Array.isArray(list) ? list.map(cleanTariff).filter(Boolean) : [];
+}
+
+function renderOwnTariffs() {
+  const list = ownTariffs();
+  $("own").querySelector("summary").textContent = T.ownCount(list.length);
+  $("own-list").innerHTML = list
+    .map((t, i) => {
+      const where = [t.networks.join(", ") || T.ownAll, t.current === "any" ? "" : t.current.toUpperCase()].filter(Boolean).join(" · ");
+      return `<li><span>${esc(t.name)}: ${euro.format(t.kwh)} €/kWh<small>${esc(where)}</small></span>
+        <button class="chip" type="button" data-own="${i}" aria-label="${esc(T.ownRemove(t.name))}">✕</button></li>`;
+    })
+    .join("");
+  $("own-form").hidden = list.length >= MAX_OWN_TARIFFS;
+}
+
+function setupOwnTariffs() {
+  const save = (list) => {
+    store.set("tariffs", list);
+    renderOwnTariffs();
+    render();
+  };
+  $("own-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const tariff = cleanTariff({
+      name: $("own-name").value, kwh: $("own-price").value, networks: $("own-networks").value, current: $("own-current").value,
+    });
+    $("own-error").textContent = tariff ? "" : T.ownInvalid;
+    $("own-error").hidden = Boolean(tariff);
+    if (!tariff) return;
+    event.target.reset();
+    save([...ownTariffs(), tariff]);
+  });
+  $("own-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-own]");
+    if (button) save(ownTariffs().filter((_, i) => i !== Number(button.dataset.own)));
+  });
+  renderOwnTariffs();
+}
+
 function setupFilters() {
   const bind = (id, key, parse, also = () => {}) =>
     $(id).addEventListener("change", (event) => {
@@ -1104,6 +1170,7 @@ async function start() {
   setupLanguage();
   setupSearch();
   setupFilters();
+  setupOwnTariffs();
   setupInstall();
   setupPlaceTools();
   setupMap();

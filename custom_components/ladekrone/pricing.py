@@ -39,6 +39,47 @@ TARIFF_POLICIES = {
 }
 
 
+# ``tariff`` eines Angebots, bei dem ein eigener Tarif gilt
+OWN_TARIFF = "own"
+MAX_OWN_PRICE = 2.0
+
+
+@dataclass(frozen=True)
+class OwnTariff:
+    """Tarif einer eigenen Ladekarte oder eines Abos, vom Nutzer eingetragen."""
+
+    name: str
+    kwh: float
+    networks: tuple[str, ...] = ()  # leer = alle Ladenetze
+    current: str = "any"  # any | ac | dc
+
+
+def parse_own_tariffs(text: str | None) -> tuple[OwnTariff, ...]:
+    """Liest Tarife aus Zeilen der Form ``Name; Preis; Ladenetze; Stromart``.
+
+    Ladenetze stehen mit Komma getrennt; ``alle`` oder nichts heißt überall. Die
+    Stromart (AC oder DC) darf fehlen. Unlesbare Zeilen lösen ``ValueError`` aus.
+    """
+    tariffs: list[OwnTariff] = []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        name, *rest = [part.strip() for part in line.split(";")]
+        if not name or not 1 <= len(rest) <= 3:
+            raise ValueError(line)
+        price = float(rest[0].replace("€", "").replace(",", ".").strip())
+        if not 0 < price <= MAX_OWN_PRICE:
+            raise ValueError(line)
+        names = tuple(n.strip() for n in (rest[1] if len(rest) > 1 else "").split(",") if n.strip())
+        if any(n.casefold() in ("alle", "all") for n in names):
+            names = ()
+        current = rest[2].casefold() if len(rest) > 2 and rest[2] else "any"
+        if current not in ("any", "ac", "dc"):
+            raise ValueError(line)
+        tariffs.append(OwnTariff(name, price, names, current))
+    return tuple(tariffs)
+
+
 @dataclass(frozen=True)
 class Filters:
     """Suchkriterien aus der Konfiguration."""
@@ -60,6 +101,8 @@ class Filters:
     # Verbrauch in kWh/100 km. Größer 0 (und mit charge_kwh): Auch der Strom für
     # Hin- und Rückweg zählt, siehe detour_cost.
     consumption: float = 0
+    # Eigene Tarife: Wo einer gilt und günstiger ist, ersetzt er den gemeldeten Preis.
+    own_tariffs: tuple[OwnTariff, ...] = ()
 
 
 @dataclass
@@ -98,6 +141,8 @@ class Offer:
     # Strom für Hin- und Rückweg, geschätzt; nur mit Filters.consumption
     detour_km: float | None = None
     detour_cost: float | None = None
+    # Gilt ein eigener Tarif: der Ad-hoc-Preis je kWh an derselben Säule, wenn bekannt
+    adhoc_kwh: float | None = None
     # Letzte Preisänderung laut Verlauf des Datensammlers
     previous_price: float | None = None
     price_since: str | None = None
@@ -144,6 +189,8 @@ class Offer:
         data["tariff"] = self.price.tariff
         if self.price.tariff_name:
             data["tariff_name"] = self.price.tariff_name
+        if self.adhoc_kwh is not None:
+            data["adhoc_price"] = round(self.adhoc_kwh, 2)
         if self.until is not None:
             data["until"] = self.until
             data["next_price"] = round(self.next_price, 2) if self.next_price is not None else None
@@ -490,6 +537,28 @@ def _best_indexed(
     return best
 
 
+def _own_price(
+    station: dict, group: dict, filters: Filters, rank: Callable[[Price], float]
+) -> Price | None:
+    """Günstigster eigener Tarif, der an dieser Säule gilt.
+
+    Ladenetze werden als ganze Wörter verglichen, damit „EWE“ nicht auch „Gewerbe“ trifft.
+    Gebühren kennt ein eigener Tarif nicht.
+    """
+    best: Price | None = None
+    station_words = _words(" ".join(filter(None, (station.get("o"), station.get("b")))))
+    for tariff in filters.own_tariffs:
+        if tariff.current != "any" and group.get("c") != tariff.current:
+            continue
+        names = [_words(name) for name in tariff.networks]
+        if names and not any(words.strip() and words in station_words for words in names):
+            continue
+        price = Price(kwh=tariff.kwh, tariff=OWN_TARIFF, tariff_name=tariff.name)
+        if best is None or rank(price) < rank(best):
+            best = price
+    return best
+
+
 def best_offer(
     station: dict, lat: float, lon: float, filters: Filters, local: datetime
 ) -> Offer | None:
@@ -497,13 +566,14 @@ def best_offer(
 
     Ist ein Zusatztarif gewählt und der Betreiber hat ihn veröffentlicht, gilt der.
     Sonst der Ad-hoc-Preis; das Angebot ist dann mit ``tariff`` ``adHoc`` markiert.
+    Ein eigener Tarif gilt, wo er günstiger ist oder die Station keinen Preis meldet.
     """
     if not _operator_matches(station, filters):
         return None
     prefer = TARIFF_POLICIES.get(filters.tariff)
     state = station.get("bl")
     distance = distance_km(lat, lon, station["la"], station["lo"])
-    best: tuple[Price, dict, float] | None = None
+    best: tuple[Price, dict, float, float | None] | None = None
     for group in station.get("g", []):
         if not _group_matches(group, filters):
             continue
@@ -520,6 +590,11 @@ def best_offer(
             price = _best_indexed(
                 station.get("r") or [], group.get("r") or [], local, state, None, rank
             )
+        adhoc = None
+        own = _own_price(station, group, filters, rank) if filters.own_tariffs else None
+        if own is not None and (price is None or rank(own) < rank(price)):
+            adhoc = price.kwh if price is not None and price.tariff == "adHoc" else None
+            price = own
         if price is None:
             continue
         value = rank(price)
@@ -528,10 +603,10 @@ def best_offer(
             or value < best[2]
             or (value == best[2] and (group.get("kw") or 0) > (best[1].get("kw") or 0))
         ):
-            best = (price, group, value)
+            best = (price, group, value, adhoc)
     if best is None:
         return None
-    price, group, _value = best
+    price, group, _value, adhoc = best
     with_cost = filters.charge_kwh > 0
     with_detour = with_cost and filters.consumption > 0
     previous, since = last_change(station, price)
@@ -551,6 +626,7 @@ def best_offer(
         total_cost=charge_cost(price, filters.charge_kwh, group.get("kw")) if with_cost else None,
         detour_km=detour_km(distance) if with_detour else None,
         detour_cost=detour_cost(price, distance, filters.consumption) if with_detour else None,
+        adhoc_kwh=adhoc,
         previous_price=previous,
         price_since=since,
     )

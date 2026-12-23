@@ -76,6 +76,7 @@ Seit Home Assistant 2026.11 ist HACS als **Marketplace** eingebaut. Ladekrone st
 | Stromart | Alle, AC oder DC |
 | Stecker | Alle, CCS, Typ 2 oder CHAdeMO |
 | Preis | Ad-hoc, oder Vertrag bzw. Abo, wenn der Betreiber diesen Tarif in der Mobilithek veröffentlicht. Sonst gilt der Ad-hoc-Preis und ist als solcher gekennzeichnet |
+| Eigene Tarife | Optional, für Ladekarten und Abos. Je Zeile `Name; Preis; Ladenetze; Stromart`, z. B. `Meine Karte; 0,39; EnBW, Aral; DC`. Ladenetze zählen als ganze Wörter, `alle` gilt überall, die Stromart darf fehlen. Der Tarif gilt, wo er günstiger ist als der gemeldete Preis oder keiner gemeldet ist; das Angebot trägt dann `tariff: own`, `tariff_name` und `adhoc_price`. Gebühren und Grundpreis des Tarifs zählen nicht |
 | Typische Ladung | Optional, in kWh. Dann richtet sich die Rangfolge nach den Kosten dieser Ladung: Energie, Startgebühr und Zeitgebühr. Die Ladedauer für die Zeitgebühr wird aus der Leistung des Ladepunkts geschätzt; lädt dein Auto langsamer, wird es teurer. Leer = Rangfolge nach kWh-Preis |
 | Umweg einrechnen: Verbrauch | Optional, in kWh/100 km, nur mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg, zum Preis der jeweiligen Station. Die Strecke ist aus der Luftlinie plus 30 % geschätzt. Leer = Umweg zählt nicht |
 | Preisgrenze für „Jetzt günstig“ | Optional, in €/kWh, für den Binärsensor „Jetzt günstig“ |

@@ -116,6 +116,27 @@
           <option value="25">Mit 25 kWh/100 km</option>
         </select>
       </label>
+      <details class="own" id="own">
+        <summary data-t="own-title">Eigene Tarife</summary>
+        <p data-t="own-hint">Trag deine Ladekarte oder dein Abo ein. Wo dein Preis günstiger ist als der gemeldete, gilt er. Die Angaben bleiben auf diesem Gerät.</p>
+        <ul id="own-list"></ul>
+        <form id="own-form">
+          <label><span data-t="own-l-name">Name</span>
+            <input id="own-name" required maxlength="40" autocomplete="off" placeholder="z. B. Meine Karte"></label>
+          <label><span data-t="own-l-price">Preis in €/kWh</span>
+            <input id="own-price" required inputmode="decimal" autocomplete="off" placeholder="0,39"></label>
+          <label><span data-t="own-l-networks">Ladenetze, mit Komma getrennt (leer = alle)</span>
+            <input id="own-networks" maxlength="200" autocomplete="off" placeholder="EnBW, Aral"></label>
+          <label><span data-t="own-l-current">Stromart</span>
+            <select id="own-current">
+              <option value="any">AC und DC</option>
+              <option value="ac">Nur AC</option>
+              <option value="dc">Nur DC</option>
+            </select></label>
+          <button class="btn" type="submit" data-t="own-add">Hinzufügen</button>
+          <p id="own-error" role="alert" hidden></p>
+        </form>
+      </details>
     </div>
     <div class="map" id="map" hidden></div>
     <p class="note" id="map-note" role="status" hidden></p>
