@@ -26,6 +26,7 @@ const TEXT = {
     points: (n) => `${n} Ladepunkte`,
     connectors: { ccs: "CCS", type2: "Typ 2", chademo: "CHAdeMO" },
     until: (t, p) => `Gilt bis ${t}, danach ${p} €`,
+    openUntil: (t) => `Geöffnet bis ${t}`,
     untilNone: (t) => `Gilt bis ${t}, danach ohne Ad-hoc-Preis`,
     sessionFee: (p) => `Startgebühr ${p} €`,
     blockFee: (p, m) => `Blockiergebühr ${p} € pro Minute ab Minute ${m}`,
@@ -67,6 +68,7 @@ const TEXT = {
     points: (n) => `${n} charge points`,
     connectors: { ccs: "CCS", type2: "Type 2", chademo: "CHAdeMO" },
     until: (t, p) => `Valid until ${t}, then ${p} €`,
+    openUntil: (t) => `Open until ${t}`,
     untilNone: (t) => `Valid until ${t}, then no ad-hoc price`,
     sessionFee: (p) => `Session fee ${p} €`,
     blockFee: (p, m) => `Idle fee ${p} € per minute from minute ${m}`,
@@ -312,6 +314,7 @@ class LadekroneCard extends HTMLElement {
 
   _until(offer, f, t) {
     if (!offer.until) return "";
+    if (offer.next_price == null && offer.limited_hours) return t.openUntil(f.when(offer.until));
     return offer.next_price == null ? t.untilNone(f.when(offer.until)) : t.until(f.when(offer.until), f.euro(offer.next_price));
   }
 

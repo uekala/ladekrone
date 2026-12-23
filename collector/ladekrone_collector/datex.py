@@ -359,6 +359,48 @@ def _validity(overall: Any) -> dict | None:
     return result or None
 
 
+def _covers_week(periods: list[dict]) -> bool:
+    """Gelten die Perioden zusammen rund um die Uhr an allen Tagen?"""
+    days: set[int] = set()
+    for period in periods:
+        if period.keys() - {"d", "t"}:
+            continue  # Monat, Datum oder Feiertag schränken ein
+        windows = period.get("t")
+        if windows and not any(a == b or [a, b] == ["00:00", "24:00"] for a, b in windows):
+            continue
+        days |= set(period.get("d", range(7)))
+    return len(days) == 7
+
+
+def _opening_hours(*holders: Any) -> dict | None:
+    """Eingeschränkte Öffnungszeiten aus dem ersten Objekt, das welche angibt.
+
+    None heißt rund um die Uhr oder unbekannt: Im Zweifel gilt eine Station als offen.
+    Beginn und Ende der Gesamtgültigkeit zählen nicht, sonst gälte eine Station mit
+    abgelaufener Angabe für immer als geschlossen.
+    """
+    for holder in holders:
+        hours = holder.get("operatingHours") if isinstance(holder, dict) else None
+        if not isinstance(hours, dict) or not hours:
+            continue
+        for spec in hours.values():
+            overall = spec.get("overallPeriod") if isinstance(spec, dict) else None
+            validity = _validity(overall) or {}
+            for period in [*validity.get("in", []), *validity.get("ex", [])]:
+                for window in period.get("t", []):
+                    if window[1] == "23:59":
+                        window[1] = "24:00"
+            valid, exceptions = validity.get("in", []), validity.get("ex", [])
+            result = {}
+            if valid and not _covers_week(valid):
+                result["in"] = valid
+            if exceptions:
+                result["ex"] = exceptions
+            return result or None
+        return None  # etwa afacOpenAllHours
+    return None
+
+
 def _gross(value: float, price: dict) -> float:
     if price.get("taxIncluded") is False:
         rate = _num(price.get("taxRate"))
@@ -700,6 +742,12 @@ def _station(
         state = state_at(lat, lon)
         if state:
             record["bl"] = state
+    hours = _opening_hours(station, site)
+    if hours:
+        record["oh"] = hours
+        special = any(period.get("sp") for periods in hours.values() for period in periods)
+        if special and "bl" not in record and (state := state_at(lat, lon)):
+            record["bl"] = state
     if isinstance(station.get("lastUpdated"), str):
         record["u"] = station["lastUpdated"]
     return record, evse_ids
@@ -799,8 +847,15 @@ def diagnose(document: Any) -> dict[str, Any]:
     rate_sample: dict | None = None
     energy_sample: Any = None
     site_sample: Any = None
+    hours_kinds: dict[str, int] = {}
+    hours_sample: Any = None
     rates = points = 0
     for item in _iter_dicts(document):
+        if isinstance(hours := item.get("operatingHours"), dict):
+            for kind in hours:
+                hours_kinds[kind] = hours_kinds.get(kind, 0) + 1
+            if hours_sample is None and "afacOpenAllHours" not in hours:
+                hours_sample = hours
         if "ratePolicy" in item or "energyPrice" in item:
             rates += 1
             policy = _enum(item.get("ratePolicy")) or "–"
@@ -837,6 +892,8 @@ def diagnose(document: Any) -> dict[str, Any]:
         "rate_policies": policies,
         "price_types": price_types,
         "special_days": special_days,
+        "operating_hours": hours_kinds,
+        "hours_sample": _compact(hours_sample) if hours_sample is not None else None,
         "rate_sample": _compact(rate_sample) if rate_sample is not None else None,
         "point_sample": _compact(energy_sample) if energy_sample is not None else None,
         "site_sample": _compact(site_sample) if site_sample is not None else None,

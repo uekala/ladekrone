@@ -146,6 +146,8 @@ class Offer:
     # Letzte Preisänderung laut Verlauf des Datensammlers
     previous_price: float | None = None
     price_since: str | None = None
+    # Die Station meldet eingeschränkte Öffnungszeiten (und ist gerade offen)
+    limited_hours: bool = False
     # So viele gemeldete Stationen desselben Standorts stecken in diesem Angebot
     merged: int = 1
 
@@ -181,6 +183,8 @@ class Offer:
         if self.detour_cost is not None and self.detour_km is not None:
             data["detour_km"] = round(self.detour_km, 1)
             data["detour_cost"] = round(self.detour_cost, 2)
+        if self.limited_hours:
+            data["limited_hours"] = True
         if self.merged > 1:
             data["stations"] = self.merged
         if self.previous_price is not None:
@@ -562,7 +566,7 @@ def _own_price(
 def best_offer(
     station: dict, lat: float, lon: float, filters: Filters, local: datetime
 ) -> Offer | None:
-    """Günstigstes passendes Angebot einer Station oder None.
+    """Günstigstes passendes Angebot einer gerade offenen Station oder None.
 
     Ist ein Zusatztarif gewählt und der Betreiber hat ihn veröffentlicht, gilt der.
     Sonst der Ad-hoc-Preis; das Angebot ist dann mit ``tariff`` ``adHoc`` markiert.
@@ -572,6 +576,8 @@ def best_offer(
         return None
     prefer = TARIFF_POLICIES.get(filters.tariff)
     state = station.get("bl")
+    if not validity_matches(station.get("oh"), local, state):
+        return None  # gerade geschlossen
     distance = distance_km(lat, lon, station["la"], station["lo"])
     best: tuple[Price, dict, float, float | None] | None = None
     for group in station.get("g", []):
@@ -629,6 +635,7 @@ def best_offer(
         adhoc_kwh=adhoc,
         previous_price=previous,
         price_since=since,
+        limited_hours=bool(station.get("oh")),
     )
 
 
@@ -753,7 +760,9 @@ def _has_time(validity: dict | None) -> bool:
 
 
 def is_time_dependent(station: dict) -> bool:
-    """True, wenn sich der Preis einer Station mit der Zeit ändern kann."""
+    """True, wenn sich der Preis einer Station mit der Zeit ändern kann oder sie schließt."""
+    if _has_time(station.get("oh")):
+        return True
     for rate in [*(station.get("r") or []), *(station.get("x") or [])]:
         if _has_time(rate.get("w")):
             return True
@@ -790,7 +799,8 @@ def next_change(
 ) -> tuple[datetime | None, float | None]:
     """Erster Zeitpunkt, an dem sich der Preis ändert, und der neue Preis.
 
-    Ein neuer Preis None heißt: Ab dann gibt es dort keinen Ad-hoc-Preis mehr.
+    Ein neuer Preis None heißt: Ab dann gibt es dort keinen Ad-hoc-Preis mehr, oder
+    die Station schließt.
     """
     for when in steps:
         offer = _price_at(station, lat, lon, filters, when)

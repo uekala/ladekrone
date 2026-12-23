@@ -209,6 +209,7 @@ Die Entitäts-IDs hängen vom gewählten Namen ab.
 - Nicht alle Ladenetze melden schon an die Mobilithek, und nicht jede gemeldete Säule hat einen Preis. Qwello meldet derzeit weder statisch noch dynamisch Preise.
 - Nur Deutschland.
 - Gelesen wird DATEX II v3 als JSON. Das schreibt der Leitfaden der Mobilithek für AFIR-Angebote vor; alle abonnierten Angebote liefern es.
+- Öffnungszeiten zählen nur, wo der Betreiber sie meldet. Ohne Angabe gilt eine Station als rund um die Uhr offen.
 - Feiertage gelten je Bundesland. Feiertage einzelner Gemeinden (Mariä Himmelfahrt in Teilen Bayerns, Fronleichnam in Teilen Sachsens und Thüringens, Augsburger Friedensfest) zählen nicht. An einer Landesgrenze kann eine Station dem Nachbarland zugeordnet sein.
 - Ferien, Schultage und Veranstaltungstage als Sondertage lassen sich nicht bestimmen und gelten als nicht zutreffend.
 
