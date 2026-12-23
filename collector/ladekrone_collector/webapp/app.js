@@ -125,6 +125,7 @@ function feeText(price) {
 
 function untilText(offer) {
   if (!offer.until) return "";
+  if (offer.nextPrice === null && offer.limitedHours) return T.openUntil(when(offer.until));
   if (offer.nextPrice === null) return T.untilNone(when(offer.until));
   return T.untilNext(when(offer.until), euro.format(offer.nextPrice));
 }
