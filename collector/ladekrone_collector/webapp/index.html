@@ -41,7 +41,7 @@
       <label for="q" class="visually-hidden" data-t="q-label">Ort oder Postleitzahl</label>
       <input id="q" type="search" placeholder="Ort oder PLZ" autocomplete="off" spellcheck="false"
         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions">
-      <ul id="suggestions" role="listbox" aria-label="Vorschläge" hidden></ul>
+      <ul id="suggestions" class="suggestions" role="listbox" aria-label="Vorschläge" hidden></ul>
     </div>
   </div>
 
@@ -56,9 +56,37 @@
       <div class="place-tools">
         <button class="chip" id="favorite" type="button" aria-pressed="false" data-t="favorite" hidden>☆ Merken</button>
         <button class="chip" id="share" type="button" data-t="share" hidden>Teilen</button>
+        <button class="chip" id="route-toggle" type="button" aria-expanded="false" aria-controls="route" data-t="route-toggle">Strecke</button>
         <button class="chip" id="filters-toggle" type="button" aria-expanded="false" aria-controls="filters" data-t="filters-toggle">Filter</button>
         <button class="chip" id="map-toggle" type="button" aria-pressed="false" aria-controls="map" data-t="map-toggle" hidden>Karte</button>
       </div>
+    </div>
+    <div class="route" id="route" hidden>
+      <div class="search" role="search">
+        <label for="goal" class="visually-hidden" data-t="goal-label">Ziel: Ort oder Postleitzahl</label>
+        <input id="goal" type="search" placeholder="Wohin? Ort oder PLZ" autocomplete="off" spellcheck="false"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="goal-suggestions">
+        <ul id="goal-suggestions" class="suggestions" role="listbox" aria-label="Vorschläge" hidden></ul>
+      </div>
+      <p id="route-info" hidden></p>
+      <div class="filters" id="route-options" hidden>
+        <label class="filter"><span data-t="l-section">Abschnitt</span>
+          <select id="f-section" aria-label="Abschnitt"></select>
+        </label>
+        <label class="filter"><span data-t="l-corridor">Abstand zur Strecke</span>
+          <select id="f-corridor" aria-label="Abstand zur Strecke">
+            <option value="1">Bis 1 km</option>
+            <option value="2">Bis 2 km</option>
+            <option value="5">Bis 5 km</option>
+            <option value="10">Bis 10 km</option>
+          </select>
+        </label>
+        <button class="chip" id="route-end" type="button" data-t="route-end">Strecke beenden</button>
+      </div>
+      <p class="hint" data-t="route-hint">Wählst du ein Ziel, gehen Start und Ziel, auf etwa 100 m gerundet, an den kostenlosen Routendienst des
+      <a href="https://www.fossgis.de/">FOSSGIS e. V.</a> Strecke: <a href="https://routing.openstreetmap.de/about.html">OSRM</a>,
+      © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-Mitwirkende</a>,
+      <a href="https://www.openstreetmap.org/fixthemap">Kartenfehler melden</a>.</p>
     </div>
     <div class="filters" id="filters" aria-label="Filter" data-t="filters" hidden>
       <label class="filter"><span data-t="l-power">Leistung</span>

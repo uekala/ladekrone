@@ -1,5 +1,6 @@
 import { evaluate, localTime, tilesForRadius, distanceKm, offerRank, PRICE_STALE_MS } from "./pricing.js";
 import { TEXT, pickLang } from "./i18n.js";
+import { parseRoute, routeRequest, stationsAlong, tilesAlong } from "./route.js";
 
 const DATA = "../v1/";
 const SHOWN = 30; // so viele Stationen höchstens in der Liste
@@ -61,9 +62,11 @@ const state = {
   metaFetched: 0,
   tiles: new Map(), // Kachel → {stations, retryAt}
   place: null, // {lat, lon, label, gps}
-  shown: null, // Ort, zu dem die Ergebnisse auf der Seite gehören
+  shown: null, // Ort oder Strecke, zu der die Ergebnisse auf der Seite gehören
   located: 0, // wann der eigene Standort zuletzt bestimmt wurde
-  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0, ...store.get("filters", {}) },
+  filters: { power: 0, radius: 10, operator: "", connector: "any", tariff: "adhoc", charge: 0, detour: 0, corridor: 5, ...store.get("filters", {}) },
+  route: null, // Strecke ab state.place: {to, line, at, km, minutes}
+  section: 0, // Abschnitt der Strecke, 0 = ganze Strecke, sonst je 100 km
   quarter: null,
   offline: false,
   check: null, // Preise für den Tarif-Vergleich des Gewinners
@@ -100,8 +103,14 @@ function routeUrl(lat, lon) {
     : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`;
 }
 
+/** Lage einer Station: Entfernung oder, mit Strecke, Kilometer ab Start und Abstand. */
+const whereText = (offer) =>
+  offer.atKm === null
+    ? T.away(one.format(offer.distanceKm))
+    : T.onRoute(whole.format(Math.round(offer.atKm)), one.format(offer.distanceKm));
+
 function facts(offer) {
-  const items = [T.away(one.format(offer.distanceKm))];
+  const items = [whereText(offer)];
   if (offer.powerKw) items.push(`${whole.format(Math.round(offer.powerKw))} kW`);
   const plugs = offer.connectors.map((k) => CONNECTORS[k] || k).join(", ");
   const kind = [offer.current ? offer.current.toUpperCase() : "", plugs].filter(Boolean).join(" ");
@@ -209,8 +218,12 @@ async function fetchMeta() {
 }
 
 export async function loadTiles(lat, lon, radius) {
+  return loadKeys((tileDeg) => tilesForRadius(lat, lon, radius, tileDeg));
+}
+
+async function loadKeys(select) {
   const meta = await loadMeta();
-  const keys = tilesForRadius(lat, lon, radius, meta.tile_deg).filter((k) => meta.tileSet.has(k));
+  const keys = select(meta.tile_deg).filter((k) => meta.tileSet.has(k));
   const tiles = state.tiles;
   const now = Date.now();
   const missing = keys.filter((k) => !tiles.has(k) || tiles.get(k).retryAt <= now);
@@ -370,7 +383,7 @@ function renderWinner(offer, near = false) {
   const { street, city } = splitAddress(offer.address);
   const fees = feeText(offer.price);
   return `<article class="winner" aria-labelledby="winner-price">
-    <p class="label"><img src="icons/icon-192.png" alt="">${esc(near ? T.nearest : T.cheapestNow)}</p>
+    <p class="label"><img src="icons/icon-192.png" alt="">${esc(near ? (state.route ? T.firstOnRoute : T.nearest) : state.route ? T.cheapestRoute : T.cheapestNow)}</p>
     <p class="price" id="winner-price"><span class="num">${euro.format(offer.price.kwh)}</span><span class="unit">€/kWh</span></p>
     ${totalText(offer) ? `<p class="total">${esc(totalText(offer))}</p>` : ""}
     ${priceNote(offer)}
@@ -421,7 +434,7 @@ function renderList(offers, level = () => null) {
   const rows = offers.map((o) => {
     const { street, city } = splitAddress(o.address);
     const fees = feeText(o.price);
-    const head = [`${one.format(o.distanceKm)} km`, o.powerKw ? `${whole.format(Math.round(o.powerKw))} kW` : "", o.current.toUpperCase()]
+    const head = [o.atKm === null ? `${one.format(o.distanceKm)} km` : whereText(o), o.powerKw ? `${whole.format(Math.round(o.powerKw))} kW` : "", o.current.toUpperCase()]
       .filter(Boolean)
       .join(" · ");
     const where = [street, city].filter(Boolean).join(", ");
@@ -450,10 +463,10 @@ function renderList(offers, level = () => null) {
 
 function renderEmpty(count) {
   const radius = state.filters.radius;
-  const text = count
-    ? T.emptyNoPrice(radius, whole.format(count))
-    : T.emptyNone(radius);
-  const bigger = [5, 10, 25, 50].find((r) => r > radius);
+  const text = state.route
+    ? count ? T.emptyRouteNoPrice(whole.format(count)) : T.emptyRoute
+    : count ? T.emptyNoPrice(radius, whole.format(count)) : T.emptyNone(radius);
+  const bigger = state.route ? null : [5, 10, 25, 50].find((r) => r > radius);
   const f = state.filters;
   const filtered = f.power > 0 || f.operator || f.connector !== "any";
   return `<div class="empty"><p>${esc(text)}</p><div class="actions">${
@@ -489,7 +502,8 @@ function syncFilterControls() {
   $("f-charge").classList.toggle("set", Boolean(f.charge));
   $("f-detour").value = String(f.detour || 0);
   $("f-detour").classList.toggle("set", f.detour > 0);
-  $("f-radius").classList.toggle("set", f.radius !== 10);
+  $("f-radius").classList.toggle("set", f.radius !== 10 && !state.route);
+  $("f-radius").closest("label").hidden = Boolean(state.route); // dort zählt der Abstand zur Strecke
   $("f-power").classList.toggle("set", f.power > 0);
   $("f-operator").classList.toggle("set", Boolean(f.operator));
   $("f-connector").classList.toggle("set", f.connector !== "any");
@@ -517,20 +531,25 @@ async function render() {
   state.offline = !navigator.onLine;
   document.body.classList.add("has-place");
   $("results").hidden = false;
-  $("place-title").textContent = place.label;
+  $("place-title").textContent = titleText();
   syncFilterControls();
+  renderRouteBox();
   renderPlaceTools();
   const f = state.filters;
   // Preise des vorigen Orts nie unter dem Namen des neuen stehen lassen.
-  if (state.shown !== place || !$("winner").innerHTML) {
+  const shown = state.route || place;
+  if (state.shown !== shown || !$("winner").innerHTML) {
     clearResults(`<p class="loading">${esc(T.loading)}</p>`);
-    state.shown = place;
+    state.shown = shown;
     mapState.offers = [];
   }
   $("results").setAttribute("aria-busy", "true");
   let loaded;
   try {
-    loaded = await loadTiles(place.lat, place.lon, f.radius);
+    const { route } = state;
+    loaded = route
+      ? await loadKeys((tileDeg) => tilesAlong(route, f.corridor, tileDeg))
+      : await loadTiles(place.lat, place.lon, f.radius);
   } catch {
     if (token !== renderToken) return;
     renderFailed();
@@ -566,11 +585,16 @@ function renderResults(place, loaded) {
     consumption: f.detour || 0,
     ownTariffs: ownTariffs(),
   };
-  const found = evaluate(loaded.stations, place.lat, place.lon, f.radius, filters, now, SHOWN + 1, near);
+  const { route, section } = state;
+  const stations = route
+    ? stationsAlong(loaded.stations, route, f.corridor, ...(section ? [(section - 1) * SECTION_KM, section * SECTION_KM] : []))
+    : loaded.stations;
+  const radius = route ? Infinity : f.radius;
+  const found = evaluate(stations, place.lat, place.lon, radius, filters, now, SHOWN + 1, near);
   const { outlook, count } = found;
   // „Nach Entfernung“: dieselben Angebote, die nächste Station zuerst
   const offers = found.nearest || found.offers;
-  updateOperatorOptions(loaded.stations);
+  updateOperatorOptions(stations);
   if (loaded.failed) note(T.partial, "error", render);
   else if (state.offline) note(T.offline);
   else note("");
@@ -583,21 +607,24 @@ function renderResults(place, loaded) {
   let adhoc = null;
   if (offers[0].price.tariff !== "adHoc") {
     // Zum Vergleich: der Ad-hoc-Preis an derselben Station
-    const same = loaded.stations.filter((s) => s.id === offers[0].stationId);
-    const plain = evaluate(same, place.lat, place.lon, f.radius, { ...filters, tariff: "adhoc", chargeKwh: 0, ownTariffs: [] }, now, 0);
+    const same = stations.filter((s) => s.id === offers[0].stationId);
+    const plain = evaluate(same, place.lat, place.lon, radius, { ...filters, tariff: "adhoc", chargeKwh: 0, ownTariffs: [] }, now, 0);
     adhoc = plain.offers.find((o) => o.stationId === offers[0].stationId) || null;
   }
   state.check = adhoc ? { adhoc: adhoc.price.kwh, tariff: offers[0].price.kwh } : null;
   setHtml($("winner"), renderWinner(offers[0], near) + renderTariffCheck(offers[0], adhoc));
-  // „Später günstiger“ misst sich am günstigsten Angebot, nicht am nächsten
-  setHtml($("later"), renderLater(outlook, found.offers[0]));
+  // „Später günstiger“ misst sich am günstigsten Angebot, nicht am nächsten. Unterwegs hilft
+  // Warten an einer Station nicht, deshalb nicht mit Strecke.
+  setHtml($("later"), route ? "" : renderLater(outlook, found.offers[0]));
   const level = priceLevels(found.offers.map((o) => o.price.kwh));
   const legend = level(found.offers[0].price.kwh)
-    ? `<p class="legend">${["low", "mid", "high"].map((name) => `${levelDot(name)}${esc(T.levels[name])}`).join(" ")} ${esc(T.levelsNote)}</p>`
+    ? `<p class="legend">${["low", "mid", "high"].map((name) => `${levelDot(name)}${esc(T.levels[name])}`).join(" ")} ${esc(route ? T.levelsRoute : T.levelsNote)}</p>`
     : "";
   setHtml($("more"), renderList(offers.slice(1, SHOWN + 1), level).replace("</h3>", `</h3>${legend}`));
-  $("summary").textContent =
-    T.summary(whole.format(offers.reduce((sum, o) => sum + o.merged, 0)), whole.format(count), f.radius);
+  const priced = whole.format(offers.reduce((sum, o) => sum + o.merged, 0));
+  $("summary").textContent = route
+    ? T.summaryRoute(priced, whole.format(count), f.corridor)
+    : T.summary(priced, whole.format(count), f.radius);
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +637,7 @@ function renderResults(place, loaded) {
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const MAP_MARKERS = 40;
-const mapState = { open: false, map: null, markers: [], loading: null, offers: [], drawn: "" };
+const mapState = { open: false, map: null, markers: [], loading: null, ready: null, offers: [], drawn: "" };
 
 function loadMapLibrary() {
   mapState.loading ??= new Promise((resolve, reject) => {
@@ -648,13 +675,33 @@ function popupContent(offer) {
   return box;
 }
 
+/** Zeichnet die Strecke, sobald der Kartenstil geladen ist; ohne Strecke eine leere Linie. */
+function drawRoute() {
+  const { map, ready } = mapState;
+  ready.then(() => {
+    const coordinates = (state.route?.line || []).map(([lat, lon]) => [lon, lat]);
+    const data = { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } };
+    const source = map.getSource("route");
+    if (source) source.setData(data);
+    else if (coordinates.length) {
+      map.addSource("route", { type: "geojson", data });
+      map.addLayer({
+        id: "route", type: "line", source: "route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#5B3FD6", "line-width": 5, "line-opacity": 0.75 },
+      });
+    }
+  });
+}
+
 function drawMarkers(lib) {
   const { map } = mapState;
   const place = state.place;
   if (!map || !place) return;
   // Nur neu zeichnen, wenn sich Ort oder Angebote geändert haben: Sonst spränge die
   // Karte bei jeder Aktualisierung zurück, während jemand sie verschiebt.
-  const key = JSON.stringify([place.lat, place.lon, mapState.offers.slice(0, MAP_MARKERS).map((o) => [o.stationId, o.price.kwh])]);
+  const { route } = state;
+  const key = JSON.stringify([place.lat, place.lon, route?.to, mapState.offers.slice(0, MAP_MARKERS).map((o) => [o.stationId, o.price.kwh])]);
   if (key === mapState.drawn) return;
   mapState.drawn = key;
   mapState.markers.forEach((marker) => marker.remove());
@@ -664,6 +711,14 @@ function drawMarkers(lib) {
   here.className = "map-here";
   here.setAttribute("aria-label", place.label);
   mapState.markers.push(new lib.Marker({ element: here }).setLngLat([place.lon, place.lat]).addTo(map));
+  drawRoute();
+  if (route) {
+    const goal = document.createElement("div");
+    goal.className = "map-here goal";
+    goal.setAttribute("aria-label", route.to.label);
+    mapState.markers.push(new lib.Marker({ element: goal }).setLngLat([route.to.lon, route.to.lat]).addTo(map));
+    route.line.forEach(([lat, lon]) => bounds.extend([lon, lat]));
+  }
   // Rückwärts einsetzen, damit der günstigste Preis oben liegt.
   mapState.offers.slice(0, MAP_MARKERS).reverse().forEach((offer, index, list) => {
     const best = index === list.length - 1;
@@ -698,6 +753,7 @@ async function updateMap() {
         attributionControl: { compact: true },
         cooperativeGestures: true, // Seite bleibt mit einem Finger scrollbar
       });
+      mapState.ready = new Promise((resolve) => mapState.map.once("load", resolve));
       mapState.map.addControl(new lib.NavigationControl({ showCompass: false }), "top-right");
       mapState.map.on("error", () => $("map-note").hidden = false);
     }
@@ -743,13 +799,13 @@ function renderPlaceTools() {
   const place = state.place;
   const star = $("favorite");
   // Der eigene Standort wandert mit; merken lässt sich nur ein fester Ort.
-  star.hidden = !place || Boolean(place.gps);
+  star.hidden = !place || Boolean(place.gps) || Boolean(state.route);
   if (place && !place.gps) {
     const saved = favorites().some((p) => samePlace(p, place));
     star.setAttribute("aria-pressed", String(saved));
     star.textContent = saved ? T.saved : T.save;
   }
-  $("share").hidden = !place;
+  $("share").hidden = !place || Boolean(state.route); // der Link trägt nur einen Ort
   $("map-toggle").hidden = !place;
 }
 
@@ -840,7 +896,9 @@ function setupPlaceTools() {
 let locateToken = 0;
 function setPlace(place, remember) {
   locateToken += 1; // eine noch laufende Standortbestimmung überschreibt diese Wahl nicht mehr
+  routeToken += 1; // ebenso eine laufende Anfrage nach einer Strecke
   state.place = place;
+  state.route = null;
   if (remember) store.set("place", place);
   render();
 }
@@ -876,7 +934,7 @@ function locate({ auto = false, fallback = null } = {}) {
       const city = index && nearestCity(index, place.lat, place.lon);
       if (city && state.place === place) {
         place.label = T.nearCity(city);
-        $("place-title").textContent = place.label;
+        $("place-title").textContent = titleText();
       }
     },
     (error) => {
@@ -900,12 +958,12 @@ async function geolocationGranted() {
  */
 async function followPosition() {
   const before = state.place;
-  if (!before?.gps || Date.now() - state.located < GPS_MAX_AGE_MS || !(await geolocationGranted())) return;
+  if (!before?.gps || state.route || Date.now() - state.located < GPS_MAX_AGE_MS || !(await geolocationGranted())) return;
   const token = locateToken;
   navigator.geolocation.getCurrentPosition(
     async ({ coords }) => {
       const index = await loadPlaces();
-      if (token !== locateToken || state.place !== before) return;
+      if (token !== locateToken || state.place !== before || state.route) return;
       state.located = Date.now();
       const { latitude: lat, longitude: lon } = coords;
       if (distanceKm(before.lat, before.lon, lat, lon) < GPS_MOVED_KM) return;
@@ -917,9 +975,8 @@ async function followPosition() {
   );
 }
 
-function setupSearch() {
-  const input = $("q");
-  const list = $("suggestions");
+/** Ortssuche mit Vorschlägen für das Feld `input`; `pick` bekommt den gewählten Ort. */
+function setupSearch(input, list, pick) {
   let items = [];
   let active = -1;
 
@@ -933,12 +990,12 @@ function setupSearch() {
     input.value = "";
     close();
     input.blur();
-    setPlace({ lat: item.lat, lon: item.lon, label: item.label, gps: false }, true);
+    pick({ lat: item.lat, lon: item.lon, label: item.label, gps: false });
   };
   const highlight = (index) => {
     active = index;
     [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === index)));
-    if (index >= 0) input.setAttribute("aria-activedescendant", `s-${index}`);
+    if (index >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${index}`);
   };
 
   const update = async () => {
@@ -960,7 +1017,7 @@ function setupSearch() {
       return;
     }
     list.innerHTML = items
-      .map((item, i) => `<li role="option" id="s-${i}" aria-selected="false">${esc(item.label)}${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</li>`)
+      .map((item, i) => `<li role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="false">${esc(item.label)}${item.hint ? `<small>${esc(item.hint)}</small>` : ""}</li>`)
       .join("");
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -994,12 +1051,102 @@ function setupSearch() {
     }
   });
   list.addEventListener("pointerdown", (event) => {
-    const li = event.target.closest("li[id]");
+    const li = event.target.closest("li[data-i]");
     if (!li) return;
     event.preventDefault();
-    choose(items[Number(li.id.slice(2))]);
+    choose(items[Number(li.dataset.i)]);
   });
   input.addEventListener("blur", () => setTimeout(() => document.activeElement !== input && close(), 150));
+}
+
+// ---------------------------------------------------------------------------
+// Günstig entlang der Strecke (fragt den Routendienst erst, wenn ein Ziel gewählt ist)
+// ---------------------------------------------------------------------------
+
+const SECTION_KM = 100;
+const ROUTE_GAP_MS = 1100; // der Dienst erlaubt höchstens eine Anfrage pro Sekunde
+let routeToken = 0;
+let routeAsked = 0;
+
+const titleText = () => (state.route ? `${state.place.label} → ${state.route.to.label}` : state.place.label);
+
+async function askRoute(from, to) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
+  try {
+    const response = await fetch(routeRequest(from, to), { signal: abort.signal });
+    // „Keine Strecke“ kommt mit Status 400 und einer lesbaren Antwort
+    if (!response.ok && response.status !== 400) throw new Error(`Route: ${response.status}`);
+    return parseRoute(await response.json());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function planRoute(to) {
+  const from = state.place;
+  if (!from) return;
+  const token = ++routeToken;
+  note(T.routeLoading);
+  try {
+    const wait = routeAsked + ROUTE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (token !== routeToken) return;
+    routeAsked = Date.now();
+    const route = await askRoute(from, to);
+    if (token !== routeToken) return;
+    if (!route) {
+      note(T.routeNone, "error");
+      return;
+    }
+    note("");
+    state.route = { ...route, to };
+    state.section = 0;
+    render();
+  } catch {
+    if (token === routeToken) note(T.routeError, "error", () => planRoute(to));
+  }
+}
+
+function renderRouteBox() {
+  const { route } = state;
+  $("route-options").hidden = !route;
+  $("route-info").hidden = !route;
+  $("route-toggle").classList.toggle("set", Boolean(route));
+  if (!route) return;
+  const minutes = Math.round(route.minutes);
+  $("route-info").textContent = T.routeInfo(whole.format(Math.round(route.km)), Math.floor(minutes / 60), minutes % 60);
+  $("f-corridor").value = String(state.filters.corridor);
+  const count = Math.ceil(route.km / SECTION_KM);
+  const options = Array.from({ length: count }, (_, i) =>
+    `<option value="${i + 1}">${esc(T.section(i * SECTION_KM, Math.min((i + 1) * SECTION_KM, Math.ceil(route.km))))}</option>`);
+  setHtml($("f-section"), `<option value="0">${esc(T.wholeRoute)}</option>${options.join("")}`);
+  $("f-section").value = String(state.section);
+  $("f-section").closest("label").hidden = count < 2;
+}
+
+function setupRoute() {
+  setupSearch($("goal"), $("goal-suggestions"), planRoute);
+  $("route-toggle").addEventListener("click", () => {
+    const box = $("route");
+    box.hidden = !box.hidden;
+    $("route-toggle").setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden && !state.route) $("goal").focus();
+  });
+  $("route-end").addEventListener("click", () => {
+    routeToken += 1;
+    state.route = null;
+    render();
+  });
+  $("f-corridor").addEventListener("change", (event) => {
+    state.filters.corridor = Number(event.target.value);
+    store.set("filters", state.filters);
+    render();
+  });
+  $("f-section").addEventListener("change", (event) => {
+    state.section = Number(event.target.value);
+    render();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,7 +1316,8 @@ function setupLanguage() {
 
 async function start() {
   setupLanguage();
-  setupSearch();
+  setupSearch($("q"), $("suggestions"), (place) => setPlace(place, true));
+  setupRoute();
   setupFilters();
   setupOwnTariffs();
   setupInstall();

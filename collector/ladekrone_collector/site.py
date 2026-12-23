@@ -368,7 +368,8 @@ def copy_assets(out_dir: Path) -> None:
 # Datei → Verweise darin (mit schließendem Anführungszeichen), die die Version bekommen
 WEBAPP_VERSIONED = {
     "index.html": ('href="app.css"', 'src="app.js"'),
-    "app.js": ('"./pricing.js"', '"./i18n.js"'),
+    "app.js": ('"./pricing.js"', '"./i18n.js"', '"./route.js"'),
+    "route.js": ('"./pricing.js"',),
 }
 
 

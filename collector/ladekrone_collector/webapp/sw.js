@@ -18,6 +18,7 @@ const SHELL_FILES = [
   `app.js?v=${VERSION}`,
   `pricing.js?v=${VERSION}`,
   `i18n.js?v=${VERSION}`,
+  `route.js?v=${VERSION}`,
   "manifest.webmanifest",
   "datenschutz.html",
   "privacy.html",
