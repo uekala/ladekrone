@@ -88,7 +88,7 @@ class Filters:
     current: str = "any"  # any | ac | dc
     connector: str = "any"  # any | ccs | type2 | chademo
     operators: tuple[str, ...] = ()
-    # Ladenetze aus einer Entität, z. B. „Ladenetze, an denen MultiPass funktioniert hat“.
+    # Ladenetze aus einer Entität, z. B. „Ladenetze, an denen die Ladekarte funktioniert hat“.
     # Sie werden großzügiger verglichen als die eingetippten (siehe _network_matches).
     networks: tuple[str, ...] = ()
     # True: ohne bekannte Ladenetze passt keine Station (statt alle).

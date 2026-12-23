@@ -26,8 +26,8 @@
           "charge_kwh": "Optional, in kWh. Dann zählt nicht der kWh-Preis allein, sondern was diese Ladung kostet: Energie, Startgebühr und Zeitgebühr (Ladedauer aus der Leistung des Ladepunkts geschätzt). Leer = Rangfolge nach kWh-Preis.",
           "consumption": "Optional, in kWh/100 km, zusammen mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg: Eine nahe Station kann vor einer etwas günstigeren, aber weit entfernten stehen. Die Strecke ist aus der Luftlinie geschätzt. Leer = Umweg zählt nicht.",
           "price_limit": "Optional, in €/kWh. Der Binärsensor „Jetzt günstig“ ist an, solange der günstigste Preis höchstens so hoch ist. Leer = an, solange es in den nächsten 24 Stunden nicht günstiger wird.",
-          "operators": "Optional, kommagetrennt, z. B. „Tesla“ oder „EnBW, Ionity“. Leer = alle.",
-          "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen MultiPass schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
+          "operators": "Optional, kommagetrennt, z. B. „EnBW, Ionity“. Leer = alle.",
+          "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen deine Ladekarte schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
           "location_entity": "Optional: Die Suche wandert mit dieser Entität mit, z. B. mit dem Auto (device_tracker) oder einer Person. Ohne aktuelle Position gilt der Ort oben. Der Radius kommt immer vom Suchgebiet."
         }
       }
@@ -65,7 +65,7 @@
           "charge_kwh": "Optional, in kWh. Dann zählt nicht der kWh-Preis allein, sondern was diese Ladung kostet: Energie, Startgebühr und Zeitgebühr (Ladedauer aus der Leistung des Ladepunkts geschätzt). Leer = Rangfolge nach kWh-Preis.",
           "consumption": "Optional, in kWh/100 km, zusammen mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg: Eine nahe Station kann vor einer etwas günstigeren, aber weit entfernten stehen. Die Strecke ist aus der Luftlinie geschätzt. Leer = Umweg zählt nicht.",
           "price_limit": "Optional, in €/kWh. Der Binärsensor „Jetzt günstig“ ist an, solange der günstigste Preis höchstens so hoch ist. Leer = an, solange es in den nächsten 24 Stunden nicht günstiger wird.",
-          "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen MultiPass schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
+          "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen deine Ladekarte schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
           "data_url": "Nur ändern, wenn du eine eigene Datenquelle betreibst.",
           "location_entity": "Optional: Die Suche wandert mit dieser Entität mit, z. B. mit dem Auto (device_tracker) oder einer Person. Ohne aktuelle Position gilt der Ort oben. Der Radius kommt immer vom Suchgebiet."
         }
