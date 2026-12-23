@@ -408,7 +408,7 @@ class LadekroneCard extends HTMLElement {
         <p class="label">${esc(t.best)}</p>
         <p class="price"><span class="num">${f.euro(best.price)}</span><span class="unit">€/kWh</span></p>
         ${total ? `<p class="total">${esc(total)}</p>` : ""}
-        ${compact ? "" : `<p class="price-note">${esc(this._note(best, t))}</p>`}
+        ${compact && (best.tariff || "adHoc") === "adHoc" ? "" : `<p class="price-note">${esc(this._note(best, t))}</p>`}
         ${old ? `<p class="price-old">${esc(t.old(old))}</p>` : ""}
         ${trend ? `<p class="trend ${trend.up ? "up" : "down"}">${trend.up ? "▲" : "▼"} ${esc(trend.text)}</p>` : ""}
         <p class="who">${esc(this._name(best, t))}</p>
