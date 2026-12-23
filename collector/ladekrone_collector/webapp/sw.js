@@ -3,6 +3,13 @@ const VERSION = "__VERSION__";
 const SHELL = `ladekrone-app-${VERSION}`;
 const DATA = "ladekrone-data";
 const MAX_DATA_ENTRIES = 120;
+const DATA_TIMEOUT_MS = 6000;
+const PAGE_TIMEOUT_MS = 4000;
+// Kam gerade keine Antwort, warten die nächsten Abrufe kürzer: Seite, Grunddaten und Kacheln
+// folgen aufeinander, sonst addierten sich die Wartezeiten.
+const SHORT_TIMEOUT_MS = 1000;
+const SLOW_MS = 20000;
+const GIVE_UP_MS = 20000; // hängende Abrufe abbrechen, sie blockieren sonst neue
 // Stil und Skripte tragen die Version in der Adresse. So kann nie eine neue Datei
 // auf eine alte aus dem Cache treffen, etwa ein neues app.js auf ein altes pricing.js.
 const SHELL_FILES = [
@@ -11,6 +18,7 @@ const SHELL_FILES = [
   `app.js?v=${VERSION}`,
   `pricing.js?v=${VERSION}`,
   `i18n.js?v=${VERSION}`,
+  `route.js?v=${VERSION}`,
   "manifest.webmanifest",
   "datenschutz.html",
   "privacy.html",
@@ -50,22 +58,72 @@ async function fromCache(request) {
   return new Response(await cached.blob(), { status: cached.status, statusText: cached.statusText, headers });
 }
 
-// Preisdaten: immer zuerst das Netz, damit niemand alte Preise sieht.
-async function networkFirst(request) {
+let slowUntil = 0;
+
+/** Antwort aus dem Netz oder null, wenn sie nicht rechtzeitig kommt. */
+async function inTime(network, ms) {
+  let timer;
+  const limit = Date.now() < slowUntil ? SHORT_TIMEOUT_MS : ms;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, limit, null);
+  });
   try {
-    const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(DATA);
-      await cache.delete(request);
-      await cache.put(request, response.clone());
-      trim(cache);
-    }
+    const response = await Promise.race([network, late]);
+    slowUntil = response ? 0 : Date.now() + SLOW_MS;
     return response;
-  } catch (error) {
-    const cached = await fromCache(request);
-    if (cached) return cached;
-    throw error;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function fetchLimited(request) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), GIVE_UP_MS);
+  return fetch(request, { signal: abort.signal }).finally(() => clearTimeout(timer));
+}
+
+async function remember(request, response) {
+  try {
+    const cache = await caches.open(DATA);
+    await cache.delete(request);
+    await cache.put(request, response);
+    await trim(cache);
+  } catch {
+    /* Speicher voll oder gesperrt: dann eben ohne Offline-Kopie */
+  }
+}
+
+// Preisdaten: immer zuerst das Netz, damit niemand alte Preise sieht. Antwortet es nicht
+// rechtzeitig (Funkloch, Tiefgarage) oder mit einem Serverfehler, hilft der Zwischenspeicher.
+async function networkFirst(event) {
+  const { request } = event;
+  const network = fetchLimited(request).then((response) => {
+    if (response.ok) event.waitUntil(remember(request, response.clone()));
+    return response;
+  });
+  event.waitUntil(network.catch(() => {})); // auch eine späte Antwort noch merken
+  try {
+    const response = await inTime(network, DATA_TIMEOUT_MS);
+    if (response && response.status < 500 && response.status !== 429) return response;
+  } catch {
+    /* kein Netz */
+  }
+  return (await fromCache(request)) || network;
+}
+
+// Seitenaufruf: aktuelle Seite aus dem Netz, bei schlechter Verbindung die gespeicherte.
+async function page(request) {
+  const network = fetchLimited(request);
+  network.catch(() => {});
+  try {
+    const response = await inTime(network, PAGE_TIMEOUT_MS);
+    if (response) return response;
+  } catch {
+    /* kein Netz */
+  }
+  const cache = await caches.open(SHELL);
+  const saved = (await cache.match(request, { ignoreSearch: true })) || (await cache.match("./"));
+  return saved || network.catch(() => Response.error());
 }
 
 // App-Dateien: genau diese Adresse aus dem Cache, sonst aus dem Netz. Eine Datei mit
@@ -89,9 +147,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes("/v1/")) {
-    event.respondWith(networkFirst(request));
+    event.respondWith(networkFirst(event));
   } else if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => caches.match("./", { ignoreSearch: true }).then((r) => r || Response.error())));
+    event.respondWith(page(request));
   } else {
     event.respondWith(cacheFirst(request));
   }

@@ -11,7 +11,9 @@
           "current_type": "Stromart",
           "connector": "Stecker",
           "tariff": "Preis",
+          "own_tariffs": "Eigene Tarife",
           "charge_kwh": "Typische Ladung",
+          "consumption": "Umweg einrechnen: Verbrauch",
           "price_limit": "Preisgrenze für „Jetzt günstig“",
           "operators": "Nur diese Ladenetze",
           "operators_entity": "Ladenetze aus Entität",
@@ -20,7 +22,9 @@
         "data_description": {
           "location": "Mittelpunkt und Radius (max. 50 km) auf der Karte festlegen.",
           "tariff": "Ad-hoc gilt immer. Vertrag oder Abo nur dort, wo der Betreiber diesen Tarif in der Mobilithek veröffentlicht. Sonst bleibt der Ad-hoc-Preis und ist als solcher gekennzeichnet.",
+          "own_tariffs": "Optional, für deine Ladekarten oder Abos. Je Zeile ein Tarif: Name; Preis in €/kWh; Ladenetze; Stromart. Beispiel: „Meine Karte; 0,39; EnBW, Aral; DC“. Ladenetze mit Komma trennen, „alle“ gilt überall, die Stromart darf fehlen. Wo ein Tarif günstiger ist als der gemeldete Preis, gilt er. Gebühren deines Tarifs zählen nicht.",
           "charge_kwh": "Optional, in kWh. Dann zählt nicht der kWh-Preis allein, sondern was diese Ladung kostet: Energie, Startgebühr und Zeitgebühr (Ladedauer aus der Leistung des Ladepunkts geschätzt). Leer = Rangfolge nach kWh-Preis.",
+          "consumption": "Optional, in kWh/100 km, zusammen mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg: Eine nahe Station kann vor einer etwas günstigeren, aber weit entfernten stehen. Die Strecke ist aus der Luftlinie geschätzt. Leer = Umweg zählt nicht.",
           "price_limit": "Optional, in €/kWh. Der Binärsensor „Jetzt günstig“ ist an, solange der günstigste Preis höchstens so hoch ist. Leer = an, solange es in den nächsten 24 Stunden nicht günstiger wird.",
           "operators": "Optional, kommagetrennt, z. B. „Tesla“ oder „EnBW, Ionity“. Leer = alle.",
           "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen MultiPass schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
@@ -30,7 +34,9 @@
     },
     "error": {
       "radius_too_large": "Der Radius darf höchstens 50 km betragen.",
-      "radius_too_small": "Der Radius muss mindestens 500 m betragen."
+      "radius_too_small": "Der Radius muss mindestens 500 m betragen.",
+      "charge_needed": "Um den Umweg einzurechnen, bitte auch die typische Ladung angeben.",
+      "own_tariffs_invalid": "Bitte je Zeile „Name; Preis; Ladenetze; Stromart“ schreiben, zum Beispiel „Meine Karte; 0,39; EnBW; DC“. Der Preis darf höchstens 2 € betragen."
     }
   },
   "options": {
@@ -43,7 +49,9 @@
           "current_type": "Stromart",
           "connector": "Stecker",
           "tariff": "Preis",
+          "own_tariffs": "Eigene Tarife",
           "charge_kwh": "Typische Ladung",
+          "consumption": "Umweg einrechnen: Verbrauch",
           "price_limit": "Preisgrenze für „Jetzt günstig“",
           "operators": "Nur diese Ladenetze",
           "operators_entity": "Ladenetze aus Entität",
@@ -53,7 +61,9 @@
         "data_description": {
           "operators": "Optional, kommagetrennt. Leer = alle.",
           "tariff": "Ad-hoc gilt immer. Vertrag oder Abo nur dort, wo der Betreiber diesen Tarif veröffentlicht. Sonst bleibt der Ad-hoc-Preis.",
+          "own_tariffs": "Optional, für deine Ladekarten oder Abos. Je Zeile ein Tarif: Name; Preis in €/kWh; Ladenetze; Stromart. Beispiel: „Meine Karte; 0,39; EnBW, Aral; DC“. Ladenetze mit Komma trennen, „alle“ gilt überall, die Stromart darf fehlen. Wo ein Tarif günstiger ist als der gemeldete Preis, gilt er. Gebühren deines Tarifs zählen nicht.",
           "charge_kwh": "Optional, in kWh. Dann zählt nicht der kWh-Preis allein, sondern was diese Ladung kostet: Energie, Startgebühr und Zeitgebühr (Ladedauer aus der Leistung des Ladepunkts geschätzt). Leer = Rangfolge nach kWh-Preis.",
+          "consumption": "Optional, in kWh/100 km, zusammen mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg: Eine nahe Station kann vor einer etwas günstigeren, aber weit entfernten stehen. Die Strecke ist aus der Luftlinie geschätzt. Leer = Umweg zählt nicht.",
           "price_limit": "Optional, in €/kWh. Der Binärsensor „Jetzt günstig“ ist an, solange der günstigste Preis höchstens so hoch ist. Leer = an, solange es in den nächsten 24 Stunden nicht günstiger wird.",
           "operators_entity": "Optional: Liest die Ladenetze zusätzlich aus dem Attribut „operators“ einer Entität, z. B. sensor.ladecockpit_multipass (Ladenetze, an denen MultiPass schon funktioniert hat). Die Liste wächst dann von selbst mit. Dann zählen nur Stationen dieser Ladenetze.",
           "data_url": "Nur ändern, wenn du eine eigene Datenquelle betreibst.",
@@ -63,7 +73,9 @@
     },
     "error": {
       "radius_too_large": "Der Radius darf höchstens 50 km betragen.",
-      "radius_too_small": "Der Radius muss mindestens 500 m betragen."
+      "radius_too_small": "Der Radius muss mindestens 500 m betragen.",
+      "charge_needed": "Um den Umweg einzurechnen, bitte auch die typische Ladung angeben.",
+      "own_tariffs_invalid": "Bitte je Zeile „Name; Preis; Ladenetze; Stromart“ schreiben, zum Beispiel „Meine Karte; 0,39; EnBW; DC“. Der Preis darf höchstens 2 € betragen."
     }
   },
   "selector": {

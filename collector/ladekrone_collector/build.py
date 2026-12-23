@@ -423,6 +423,10 @@ def run(args: argparse.Namespace) -> int:
             )
         holidays = sum(1 for record, _evse in records if uses_special_days(record.get("r", [])))
         _LOGGER.info("%s: %d Stationen gelesen, %d mit Feiertagsregel", key, len(records), holidays)
+        limited = sum(1 for record, _evse in records if record.get("oh"))
+        diagnostics[key]["limited_hours"] = limited
+        if limited:
+            _LOGGER.info("%s: %d Stationen nicht rund um die Uhr offen", key, limited)
         parsed.append((source, records))
         used_sources.append(source)
 

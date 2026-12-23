@@ -11,10 +11,15 @@ import pytest
 from custom_components.ladekrone.pricing import (
     LOCAL_TZ,
     Filters,
+    OwnTariff,
+    annotate_changes,
     charge_cost,
+    cheapest_ahead,
     current_price,
     find_offers,
+    future_steps,
     merge_sites,
+    parse_own_tariffs,
     period_matches,
     tiles_for_radius,
     validity_matches,
@@ -423,3 +428,98 @@ def test_cheapest_ahead_skips_stale_prices() -> None:
     outlook = cheapest_ahead([stale_night, fresh], offers[0], *HOME, Filters(), now)
     assert outlook.offer.station_id == "frisch"
     assert outlook.start == now
+
+
+def test_detour_moves_far_station_back() -> None:
+    price = [{"t": "kwh", "v": 0.50}]
+    near, far = _plain_station("near", 0.001, 150, price), _plain_station("far", 0.18, 150, price)
+    far["r"] = [{"p": [{"t": "kwh", "v": 0.47}]}]
+    stations = [near, far]
+    without = find_offers(stations, *HOME, 50, Filters(charge_kwh=40), _local(12))
+    assert [o.station_id for o in without] == ["far", "near"]
+    assert "detour_cost" not in without[0].as_dict()
+
+    filters = Filters(charge_kwh=40, consumption=18)
+    offers = find_offers(stations, *HOME, 50, filters, _local(12))
+    assert [o.station_id for o in offers] == ["near", "far"]
+    offer = offers[1]
+    # Hin und zurück, Straße 30 % länger als Luftlinie, zum Preis der Station
+    assert offer.detour_km == pytest.approx(offer.distance_km * 2.6)
+    assert offer.detour_cost == pytest.approx(offer.detour_km * 0.18 * 0.47)
+    # Die Kosten der Ladung selbst bleiben ohne Umweg
+    assert offer.total_cost == pytest.approx(40 * 0.47)
+    assert offer.as_dict()["detour_cost"] == round(offer.detour_cost, 2)
+
+
+def test_consumption_without_charge_changes_nothing() -> None:
+    offers = find_offers(COST_STATIONS, *HOME, 5, Filters(consumption=18), _local(12))
+    assert [o.station_id for o in offers] == ["start", "slow", "plain"]
+    assert offers[0].detour_cost is None
+
+
+def test_parse_own_tariffs() -> None:
+    text = "Karte; 0,39 €; EnBW, Aral; DC\n\nAbo;0.45;alle\nKurz; 0,5"
+    assert parse_own_tariffs(text) == (
+        OwnTariff("Karte", 0.39, ("EnBW", "Aral"), "dc"),
+        OwnTariff("Abo", 0.45),
+        OwnTariff("Kurz", 0.5),
+    )
+    assert parse_own_tariffs(None) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Karte", "; 0,39", "Karte; abc", "Karte; 39", "Karte; 0", "K; 0,3; A; XX", "a;1;b;ac;c"],
+)
+def test_parse_own_tariffs_rejects(line: str) -> None:
+    with pytest.raises(ValueError):
+        parse_own_tariffs(line)
+
+
+def test_own_tariff_applies_where_cheaper_or_without_price() -> None:
+    stations = [
+        {**_plain_station("a", 0.001, 150, [{"t": "kwh", "v": 0.59}]), "o": "EWE Go"},
+        {**_plain_station("b", 0.002, 150, [{"t": "kwh", "v": 0.35}]), "o": "EWE Go"},
+        {**_plain_station("c", 0.003, 150, []), "o": "EWE Go"},
+        # „EWE“ steckt in „Gewerbe“, ist dort aber kein eigenes Wort
+        {**_plain_station("d", 0.004, 150, [{"t": "kwh", "v": 0.70}]), "o": "Gewerbepark"},
+    ]
+    filters = Filters(own_tariffs=(OwnTariff("Karte", 0.40, ("ewe",)),))
+    offers = {o.station_id: o for o in find_offers(stations, *HOME, 5, filters, _local(12))}
+    assert (offers["a"].price.tariff, offers["a"].price.kwh) == ("own", 0.40)
+    assert offers["a"].as_dict()["adhoc_price"] == 0.59
+    assert offers["a"].as_dict()["tariff_name"] == "Karte"
+    assert offers["b"].price.tariff == "adHoc"
+    assert offers["c"].price.kwh == 0.40
+    assert "adhoc_price" not in offers["c"].as_dict()
+    assert offers["d"].price.tariff == "adHoc"
+
+
+def test_closed_station_is_skipped_and_returns_when_open() -> None:
+    shop = {
+        **_plain_station("shop", 0.001, 150, [{"t": "kwh", "v": 0.29}]),
+        "oh": {"in": [{"d": [0, 1, 2, 3, 4, 5], "t": [["08:00", "20:00"]]}]},
+    }
+    always = _plain_station("always", 0.002, 150, [{"t": "kwh", "v": 0.49}])
+    stations = [shop, always]
+
+    def ids(now: datetime) -> list[str]:
+        return [o.station_id for o in find_offers(stations, *HOME, 5, Filters(), now)]
+
+    assert ids(_local(12)) == ["shop", "always"]
+    assert ids(_local(21)) == ["always"]
+    assert ids(_local(12, day=25)) == ["always"]  # Sonntag
+
+    # Abends: ab 8 Uhr wieder günstiger. Mittags: offen bis 20 Uhr.
+    night = _local(21)
+    [current] = find_offers(stations, *HOME, 5, Filters(), night)
+    outlook = cheapest_ahead(stations, current, *HOME, Filters(), night)
+    assert outlook.offer.station_id == "shop"
+    assert outlook.start == _local(8, day=28)
+    noon = find_offers(stations, *HOME, 5, Filters(), _local(12))
+    annotate_changes(
+        noon, {s["id"]: s for s in stations}, *HOME, Filters(), future_steps(_local(12))
+    )
+    assert (noon[0].until, noon[0].next_price) == (_local(20), None)
+    assert noon[0].as_dict()["limited_hours"] is True
+    assert "limited_hours" not in noon[1].as_dict()

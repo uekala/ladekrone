@@ -495,3 +495,21 @@ async def test_sensor_ranks_by_charge_cost(
     assert totals == sorted(totals)
     assert price.attributes["charge_kwh"] == 40
     assert price.attributes["total_cost"] == totals[0]
+
+
+async def test_sensor_ranks_with_detour(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    published_data,
+) -> None:
+    freezer.move_to(datetime(2026, 10, 27, 11, 0, tzinfo=UTC))
+    _mock_data(aioclient_mock, published_data)
+    entry = _entry(hass, charge_kwh=40, consumption=18)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    price = hass.states.get("sensor.ladekrone_cheapest_price")
+    assert price.attributes["ranked_by"] == "total_cost_with_detour"
+    ranks = [o["total_cost"] + o["detour_cost"] for o in price.attributes["offers"]]
+    assert ranks == sorted(ranks)
