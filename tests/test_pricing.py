@@ -423,3 +423,30 @@ def test_cheapest_ahead_skips_stale_prices() -> None:
     outlook = cheapest_ahead([stale_night, fresh], offers[0], *HOME, Filters(), now)
     assert outlook.offer.station_id == "frisch"
     assert outlook.start == now
+
+
+def test_detour_moves_far_station_back() -> None:
+    price = [{"t": "kwh", "v": 0.50}]
+    near, far = _plain_station("near", 0.001, 150, price), _plain_station("far", 0.18, 150, price)
+    far["r"] = [{"p": [{"t": "kwh", "v": 0.47}]}]
+    stations = [near, far]
+    without = find_offers(stations, *HOME, 50, Filters(charge_kwh=40), _local(12))
+    assert [o.station_id for o in without] == ["far", "near"]
+    assert "detour_cost" not in without[0].as_dict()
+
+    filters = Filters(charge_kwh=40, consumption=18)
+    offers = find_offers(stations, *HOME, 50, filters, _local(12))
+    assert [o.station_id for o in offers] == ["near", "far"]
+    offer = offers[1]
+    # Hin und zurück, Straße 30 % länger als Luftlinie, zum Preis der Station
+    assert offer.detour_km == pytest.approx(offer.distance_km * 2.6)
+    assert offer.detour_cost == pytest.approx(offer.detour_km * 0.18 * 0.47)
+    # Die Kosten der Ladung selbst bleiben ohne Umweg
+    assert offer.total_cost == pytest.approx(40 * 0.47)
+    assert offer.as_dict()["detour_cost"] == round(offer.detour_cost, 2)
+
+
+def test_consumption_without_charge_changes_nothing() -> None:
+    offers = find_offers(COST_STATIONS, *HOME, 5, Filters(consumption=18), _local(12))
+    assert [o.station_id for o in offers] == ["start", "slow", "plain"]
+    assert offers[0].detour_cost is None
