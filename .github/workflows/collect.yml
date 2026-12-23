@@ -2,9 +2,10 @@ name: Daten sammeln
 
 on:
   schedule:
-    # Jede Stunde. GitHub startet geplante Läufe oft verspätet und lässt bei Last
-    # einzelne aus; viele Termine halten die Daten trotzdem frisch.
-    - cron: "23 * * * *"
+    # Ziel ist ein Lauf je Stunde. GitHub lässt geplante Läufe bei Last aus; mit einem
+    # Termin je Stunde kamen nur zwei bis sechs Läufe am Tag zustande. Deshalb vier Termine,
+    # und der Job „check“ beendet Läufe sofort, solange die Daten noch frisch sind.
+    - cron: "8,23,38,53 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -17,7 +18,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      due: ${{ steps.age.outputs.due }}
+    steps:
+      - name: Alter der veröffentlichten Daten prüfen
+        id: age
+        env:
+          EVENT: ${{ github.event_name }}
+          META_URL: https://uekala.github.io/ladekrone/v1/meta.json
+          MIN_AGE_MINUTES: "50"
+        run: |
+          due=true
+          if [ "$EVENT" = "schedule" ]; then
+            # Im Zweifel sammeln: ohne lesbaren Datenstand gilt er als veraltet.
+            generated="$(curl -fsS --max-time 30 --retry 2 "$META_URL" | jq -r '.generated // empty' || true)"
+            if [ -n "$generated" ] && stamp="$(date -d "$generated" +%s)"; then
+              age=$(( ($(date +%s) - stamp) / 60 ))
+              echo "Datenstand $generated, $age Minuten alt"
+              if [ "$age" -lt "$MIN_AGE_MINUTES" ]; then due=false; fi
+            fi
+          fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
   collect:
+    needs: check
+    if: needs.check.outputs.due == 'true'
     runs-on: ubuntu-latest
     # Ein Lauf dauert wenige Minuten. Hängt die Mobilithek, soll er nicht sechs
     # Stunden lang die Gruppe „pages“ blockieren und alle weiteren Läufe aufhalten.
