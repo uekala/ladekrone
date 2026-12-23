@@ -12,6 +12,7 @@
           "connector": "Connector",
           "tariff": "Price",
           "charge_kwh": "Typical charge",
+          "consumption": "Include the detour: consumption",
           "price_limit": "Price limit for “Cheap now”",
           "operators": "Only these operators",
           "operators_entity": "Charging networks from entity",
@@ -21,6 +22,7 @@
           "location": "Set centre and radius (max. 50 km) on the map.",
           "tariff": "Ad hoc always applies. A contract or subscription price is used only where the operator publishes that tariff. Otherwise the price stays the ad-hoc price and is labelled as such.",
           "charge_kwh": "Optional, in kWh. Stations are then ranked by what this charge costs: energy, session fee and time fee (charging time estimated from the charge point's power). Empty = ranked by price per kWh.",
+          "consumption": "Optional, in kWh/100 km, together with “Typical charge”. The energy for the way there and back then counts too, so a nearby station can rank above a slightly cheaper one far away. The distance is estimated from the straight line. Empty = the detour does not count.",
           "price_limit": "Optional, in €/kWh. The “Cheap now” binary sensor is on while the cheapest price is at or below this. Empty = on while it will not get cheaper within the next 24 hours.",
           "operators": "Optional, comma-separated, e.g. \"Tesla\" or \"EnBW, Ionity\". Empty = all.",
           "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where MultiPass has worked). The list then grows by itself. Only stations of these networks count.",
@@ -30,7 +32,8 @@
     },
     "error": {
       "radius_too_large": "The radius must not exceed 50 km.",
-      "radius_too_small": "The radius must be at least 500 m."
+      "radius_too_small": "The radius must be at least 500 m.",
+      "charge_needed": "To include the detour, please also enter the typical charge."
     }
   },
   "options": {
@@ -44,6 +47,7 @@
           "connector": "Connector",
           "tariff": "Price",
           "charge_kwh": "Typical charge",
+          "consumption": "Include the detour: consumption",
           "price_limit": "Price limit for “Cheap now”",
           "operators": "Only these operators",
           "operators_entity": "Charging networks from entity",
@@ -54,6 +58,7 @@
           "operators": "Optional, comma-separated. Empty = all.",
           "tariff": "Ad hoc always applies. A contract or subscription price is used only where the operator publishes that tariff.",
           "charge_kwh": "Optional, in kWh. Stations are then ranked by what this charge costs: energy, session fee and time fee (charging time estimated from the charge point's power). Empty = ranked by price per kWh.",
+          "consumption": "Optional, in kWh/100 km, together with “Typical charge”. The energy for the way there and back then counts too, so a nearby station can rank above a slightly cheaper one far away. The distance is estimated from the straight line. Empty = the detour does not count.",
           "price_limit": "Optional, in €/kWh. The “Cheap now” binary sensor is on while the cheapest price is at or below this. Empty = on while it will not get cheaper within the next 24 hours.",
           "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where MultiPass has worked). The list then grows by itself. Only stations of these networks count.",
           "data_url": "Only change this if you run your own data source.",
@@ -63,7 +68,8 @@
     },
     "error": {
       "radius_too_large": "The radius must not exceed 50 km.",
-      "radius_too_small": "The radius must be at least 500 m."
+      "radius_too_small": "The radius must be at least 500 m.",
+      "charge_needed": "To include the detour, please also enter the typical charge."
     }
   },
   "selector": {

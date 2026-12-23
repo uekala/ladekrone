@@ -33,6 +33,8 @@ export const TEXT = {
     plzHint: (x) => `PLZ ${x}…`,
     total: (kwh, cost) => `${kwh} kWh kosten hier etwa ${cost} €`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ ${cost} €`,
+    detour: (cost, km) => `dazu etwa ${cost} € Strom für ${km} km Hin- und Rückweg`,
+    detourShort: (cost) => `Umweg ≈ ${cost} €`,
     trend: (up, date, cents, before) =>
       `${up ? "▲" : "▼"} Seit ${date} um ${cents} ct ${up ? "teurer" : "günstiger"} (vorher ${before} €)`,
     noBenefit: "Kein Vorteil gegenüber ad hoc",
@@ -116,6 +118,8 @@ export const TEXT = {
     plzHint: (x) => `postcode ${x}…`,
     total: (kwh, cost) => `${kwh} kWh cost about €${cost} here`,
     totalShort: (kwh, cost) => `${kwh} kWh ≈ €${cost}`,
+    detour: (cost, km) => `plus about €${cost} of energy for ${km} km there and back`,
+    detourShort: (cost) => `detour ≈ €${cost}`,
     trend: (up, date, cents, before) =>
       `${up ? "▲" : "▼"} ${up ? "Up" : "Down"} ${cents} ct since ${date} (was €${before})`,
     noBenefit: "No advantage over ad hoc",
@@ -200,6 +204,7 @@ export const TEXT = {
         "l-connector": "Connector",
         "l-tariff": "Price",
         "l-charge": "Ranking",
+        "l-detour": "Detour",
         "favorites-title": "Saved places",
         install: "Install as app",
         disclaimer:
@@ -221,6 +226,7 @@ export const TEXT = {
         "f-connector": { "aria-label": "Connector" },
         "f-tariff": { "aria-label": "Price" },
         "f-charge": { "aria-label": "Ranking" },
+        "f-detour": { "aria-label": "Include the detour" },
       },
       options: {
         "f-power": { 0: "Any power", 22: "from 22 kW", 50: "from 50 kW", 150: "from 150 kW" },
@@ -238,6 +244,13 @@ export const TEXT = {
           60: "Cost of 60 kWh",
           80: "Cost of 80 kWh",
           near: "By distance",
+        },
+        "f-detour": {
+          0: "Do not include",
+          15: "At 15 kWh/100 km",
+          18: "At 18 kWh/100 km",
+          21: "At 21 kWh/100 km",
+          25: "At 25 kWh/100 km",
         },
       },
     },

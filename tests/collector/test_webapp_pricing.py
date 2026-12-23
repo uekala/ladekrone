@@ -410,6 +410,7 @@ def _python(stations: list[dict], case: dict) -> dict:
         connector=raw.get("connector", "any"),
         operators=tuple(raw.get("operators", ())),
         charge_kwh=raw.get("chargeKwh", 0),
+        consumption=raw.get("consumption", 0),
         tariff=raw.get("tariff", "adhoc"),
     )
     now = datetime.fromtimestamp(case["now"] / 1000, UTC)
@@ -442,6 +443,8 @@ def _python(stations: list[dict], case: dict) -> dict:
                 o.connectors,
                 o.price.tariff,
                 o.price.tariff_name,
+                None if o.detour_cost is None else round(o.detour_cost, 9),
+                None if o.detour_km is None else round(o.detour_km, 9),
             ]
             for o in offers
         ],
@@ -476,6 +479,9 @@ FILTERS = [
     {"chargeKwh": 10},
     {"chargeKwh": 40, "minPowerKw": 50},
     {"chargeKwh": 75},
+    {"chargeKwh": 20, "consumption": 25},
+    {"chargeKwh": 40, "consumption": 18.5, "tariff": "contract"},
+    {"consumption": 18},
     {"tariff": "contract"},
     {"tariff": "subscription"},
     {"tariff": "contract", "chargeKwh": 20, "minPowerKw": 50},
@@ -509,7 +515,7 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert len(js_results) == len(cases)
     checked_changes = checked_costs = checked_history = checked_merged = 0
     checked_contract = checked_subscription = checked_adhoc_fallback = 0
-    checked_bad_clock = 0
+    checked_bad_clock = checked_detour = 0
     for case, js in zip(cases, js_results, strict=True):
         py = _python(stations, case)
         assert js["count"] == py["count"], case
@@ -523,7 +529,9 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
             else:
                 assert js_offer[7] == pytest.approx(py_offer[7], abs=1e-9), case
                 checked_costs += 1
-            assert js_offer[8:] == py_offer[8:], (case, js_offer, py_offer)
+            assert js_offer[8:16] == py_offer[8:16], (case, js_offer, py_offer)
+            assert js_offer[16:] == pytest.approx(py_offer[16:], abs=1e-8), case
+            checked_detour += js_offer[16] is not None
             checked_history += js_offer[8] is not None
             checked_merged += js_offer[10] > 1
             checked_changes += js_offer[3] is not None
@@ -544,4 +552,5 @@ def test_webapp_matches_integration(tmp_path: Path) -> None:
     assert checked_contract > 20  # Vertragstarife
     assert checked_subscription > 20  # Abo-Tarife
     assert checked_adhoc_fallback > 20  # und der Rückfall auf Ad-hoc, wenn der Tarif fehlt
+    assert checked_detour > 100  # und der Umweg
     assert checked_bad_clock > 5  # und die Station mit unlesbaren Uhrzeiten

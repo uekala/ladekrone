@@ -54,6 +54,7 @@ def test_share_url_roundtrip(result: dict) -> None:
         "connector": "ccs",
         "tariff": "subscription",
         "charge": 40,
+        "detour": 18,
     }
 
 
@@ -74,6 +75,7 @@ def test_shared_search_is_validated(result: dict) -> None:
         "connector": "any",
         "tariff": "adhoc",
         "charge": 0,
+        "detour": 0,
     }
     assert len(hostile["place"]["label"]) == 80
 
@@ -101,6 +103,12 @@ def test_new_data_arrives_without_reload(result: dict) -> None:
 def test_sorting_by_distance_survives_sharing(result: dict) -> None:
     assert parse_qs(urlsplit(result["near"]).query)["kwh"] == ["near"]
     assert result["nearBack"] == "near"
+
+
+def test_detour_needs_a_charge(result: dict) -> None:
+    assert parse_qs(urlsplit(result["url"]).query)["verbrauch"] == ["18"]
+    assert "verbrauch" not in parse_qs(urlsplit(result["near"]).query)
+    assert result["lonelyDetour"] == 0
 
 
 def test_price_levels_split_the_range_in_thirds(result: dict) -> None:
