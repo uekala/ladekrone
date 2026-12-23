@@ -26,8 +26,8 @@
           "charge_kwh": "Optional, in kWh. Stations are then ranked by what this charge costs: energy, session fee and time fee (charging time estimated from the charge point's power). Empty = ranked by price per kWh.",
           "consumption": "Optional, in kWh/100 km, together with “Typical charge”. The energy for the way there and back then counts too, so a nearby station can rank above a slightly cheaper one far away. The distance is estimated from the straight line. Empty = the detour does not count.",
           "price_limit": "Optional, in €/kWh. The “Cheap now” binary sensor is on while the cheapest price is at or below this. Empty = on while it will not get cheaper within the next 24 hours.",
-          "operators": "Optional, comma-separated, e.g. \"Tesla\" or \"EnBW, Ionity\". Empty = all.",
-          "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where MultiPass has worked). The list then grows by itself. Only stations of these networks count.",
+          "operators": "Optional, comma-separated, e.g. \"EnBW, Ionity\". Empty = all.",
+          "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where your charging card has worked). The list then grows by itself. Only stations of these networks count.",
           "location_entity": "Optional: the search moves with this entity, e.g. your car (device_tracker) or a person. Without a current position the location above is used. The radius always comes from the search area."
         }
       }
@@ -65,7 +65,7 @@
           "charge_kwh": "Optional, in kWh. Stations are then ranked by what this charge costs: energy, session fee and time fee (charging time estimated from the charge point's power). Empty = ranked by price per kWh.",
           "consumption": "Optional, in kWh/100 km, together with “Typical charge”. The energy for the way there and back then counts too, so a nearby station can rank above a slightly cheaper one far away. The distance is estimated from the straight line. Empty = the detour does not count.",
           "price_limit": "Optional, in €/kWh. The “Cheap now” binary sensor is on while the cheapest price is at or below this. Empty = on while it will not get cheaper within the next 24 hours.",
-          "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where MultiPass has worked). The list then grows by itself. Only stations of these networks count.",
+          "operators_entity": "Optional: Also reads the charging networks from the “operators” attribute of an entity, e.g. sensor.ladecockpit_multipass (networks where your charging card has worked). The list then grows by itself. Only stations of these networks count.",
           "data_url": "Only change this if you run your own data source.",
           "location_entity": "Optional: the search moves with this entity, e.g. your car (device_tracker) or a person. Without a current position the location above is used. The radius always comes from the search area."
         }

@@ -11,12 +11,12 @@ Seit der EU-Verordnung AFIR müssen alle Ladenetze Standorte, Leistung und Ad-ho
 ## Was es kann
 
 - **Günstigster Preis** im Umkreis als Sensor (€/kWh), mit Ladenetz, Adresse, Entfernung, Leistung, Blockiergebühr und den fünf günstigsten Alternativen
-- **Tageszeitpreise** werden berücksichtigt, z. B. der günstigere Nachttarif an Superchargern. Zu jedem Angebot steht, **bis wann** der Preis gilt und was danach kommt
+- **Tageszeitpreise** werden berücksichtigt, z. B. günstigere Nachttarife. Zu jedem Angebot steht, **bis wann** der Preis gilt und was danach kommt
 - **Feiertagstarife** werden nach den Feiertagen des Bundeslands der Station ausgewertet, z. B. Fronleichnam in NRW, aber nicht in Niedersachsen
 - **Günstigster Preis in den nächsten 24 Stunden** als eigener Sensor, mit Zeitfenster („ab 23:00 in Moers für 0,39 €“)
 - **Suche, die mitfährt**: Der Mittelpunkt kann einer Entität folgen, z. B. dem Auto oder einer Person
 - **Filter** nach Mindestleistung, AC/DC, Stecker und Ladenetz
-- **Mehrere Suchgebiete**: zum Beispiel „Zuhause“, „Arbeit“ und „nur Supercharger“
+- **Mehrere Suchgebiete**: zum Beispiel „Zuhause“, „Arbeit“ und „nur meine Ladenetze“
 - **Namen statt Kürzeln**: Wo ein Ladenetz nur seine ID meldet (z. B. `DE*EWE`), steht der Firmenname
 - Der Preissensor trägt Koordinaten und erscheint dadurch auf der Karte
 - **Eigene Dashboard-Karte** im Look der Web-App, ohne Zusatzkarten
@@ -81,8 +81,8 @@ Seit Home Assistant 2026.11 ist HACS als **Marketplace** eingebaut. Ladekrone st
 | Typische Ladung | Optional, in kWh. Dann richtet sich die Rangfolge nach den Kosten dieser Ladung: Energie, Startgebühr und Zeitgebühr. Die Ladedauer für die Zeitgebühr wird aus der Leistung des Ladepunkts geschätzt; lädt dein Auto langsamer, wird es teurer. Leer = Rangfolge nach kWh-Preis |
 | Umweg einrechnen: Verbrauch | Optional, in kWh/100 km, nur mit „Typische Ladung“. Dann zählt auch der Strom für Hin- und Rückweg, zum Preis der jeweiligen Station. Die Strecke ist aus der Luftlinie plus 30 % geschätzt. Leer = Umweg zählt nicht |
 | Preisgrenze für „Jetzt günstig“ | Optional, in €/kWh, für den Binärsensor „Jetzt günstig“ |
-| Nur diese Ladenetze | Optional, kommagetrennt, z. B. `Tesla` oder `EnBW, Ionity` |
-| Ladenetze aus Entität | Optional: Liest weitere Ladenetze aus dem Attribut `operators` einer Entität (Liste aus Namen oder aus Einträgen mit `name`), z. B. `sensor.ladecockpit_multipass` aus [Ladecockpit](https://github.com/uekala/ladecockpit) mit den Ladenetzen, an denen Tesla MultiPass schon funktioniert hat. Die Liste wächst mit, es zählen alle Stationen dieser Netze. Solange kein Ladenetz bekannt ist, wird nichts vorgeschlagen |
+| Nur diese Ladenetze | Optional, kommagetrennt, z. B. `EnBW, Ionity` |
+| Ladenetze aus Entität | Optional: Liest weitere Ladenetze aus dem Attribut `operators` einer Entität (Liste aus Namen oder aus Einträgen mit `name`), z. B. `sensor.ladecockpit_multipass` aus [Ladecockpit](https://github.com/uekala/ladecockpit) mit den Ladenetzen, an denen deine Ladekarte schon funktioniert hat. Die Liste wächst mit, es zählen alle Stationen dieser Netze. Solange kein Ladenetz bekannt ist, wird nichts vorgeschlagen |
 | Mittelpunkt folgt | Optional: `device_tracker`, `person` oder `zone`. Die Suche wandert mit; ohne aktuelle Position gilt das Suchgebiet oben |
 
 Alles lässt sich später über **Konfigurieren** ändern.
@@ -113,10 +113,10 @@ Als Benachrichtigung ist eine Meldung in Home Assistant voreingestellt. Für das
 
 ## Dashboard-Karte
 
-Ladekrone bringt eine eigene Karte mit, die aussieht wie die Web-App: der günstigste Preis groß, darunter Ladenetz, Adresse, Leistung und „Route starten“, „Später günstiger“ für die nächsten 24 Stunden und die weiteren Stationen zum Aufklappen. Supercharger erscheinen mit ihrem Ort („Supercharger Mustertal“), mit dem Hinweis, dass der Preis in der Tesla-App abweichen kann. Hell und dunkel folgen Home Assistant. Mushroom, card-mod oder andere Zusatzkarten sind nicht nötig.
+Ladekrone bringt eine eigene Karte mit, die aussieht wie die Web-App: der günstigste Preis groß, darunter Ladenetz, Adresse, Leistung und „Route starten“, „Später günstiger“ für die nächsten 24 Stunden und die weiteren Stationen zum Aufklappen. Hell und dunkel folgen Home Assistant. Mushroom, card-mod oder andere Zusatzkarten sind nicht nötig.
 
 <p>
-<img src="docs/karte-hell.png" alt="Ladekrone-Karte, hell: günstigster Preis groß, darunter weitere Stationen; daneben Supercharger mit „Später günstiger“" width="640">
+<img src="docs/karte-hell.png" alt="Ladekrone-Karte, hell: günstigster Preis groß, darunter weitere Stationen; daneben ein zweites Suchgebiet mit „Später günstiger“" width="640">
 <img src="docs/karte-dunkel-handy.png" alt="Ladekrone-Karte im dunklen Modus auf dem Handy" width="230">
 </p>
 
@@ -141,41 +141,41 @@ Nach einem Update von Ladekrone die Seite einmal neu laden, damit der Browser di
 
 ## Beispiele
 
-**Benachrichtigung, wenn der Supercharger in der Nähe günstig wird** (Eintrag nur für das Ladenetz `Tesla`):
+**Benachrichtigung, wenn es in der Nähe günstig wird** (Suchgebiet „Zuhause“):
 
 ```yaml
-alias: Supercharger günstig
+alias: Laden ist günstig
 triggers:
   - trigger: numeric_state
-    entity_id: sensor.supercharger_gunstigster_preis
+    entity_id: sensor.zuhause_gunstigster_preis
     below: 0.40
 actions:
   - action: notify.notify
     data:
-      title: Supercharger günstig
+      title: Laden ist günstig
       message: >-
-        {{ state_attr('sensor.supercharger_gunstigster_preis', 'address') }}:
-        {{ states('sensor.supercharger_gunstigster_preis') }} €/kWh
+        {{ state_attr('sensor.zuhause_gunstigster_preis', 'address') }}:
+        {{ states('sensor.zuhause_gunstigster_preis') }} €/kWh
 mode: single
 ```
 
-**Hinweis vor dem Nachttarif** (Eintrag nur für das Ladenetz `Tesla`):
+**Hinweis, bevor es günstiger wird**, etwa durch einen Nachttarif:
 
 ```yaml
-alias: Supercharger-Nachttarif
+alias: Bald günstiger laden
 triggers:
   - trigger: template
     value_template: >-
-      {% set f = state_attr('sensor.supercharger_gunstigster_preis_in_24_h', 'from') %}
+      {% set f = state_attr('sensor.zuhause_gunstigster_preis_in_24_h', 'from') %}
       {{ f is not none and (as_datetime(f) - now()).total_seconds() < 1800
-         and not state_attr('sensor.supercharger_gunstigster_preis_in_24_h', 'now') }}
+         and not state_attr('sensor.zuhause_gunstigster_preis_in_24_h', 'now') }}
 actions:
   - action: notify.notify
     data:
       message: >-
-        Ab {{ as_datetime(state_attr('sensor.supercharger_gunstigster_preis_in_24_h', 'from')).strftime('%H:%M') }}
-        {{ states('sensor.supercharger_gunstigster_preis_in_24_h') }} €/kWh
-        in {{ state_attr('sensor.supercharger_gunstigster_preis_in_24_h', 'address') }}
+        Ab {{ as_datetime(state_attr('sensor.zuhause_gunstigster_preis_in_24_h', 'from')).strftime('%H:%M') }}
+        {{ states('sensor.zuhause_gunstigster_preis_in_24_h') }} €/kWh
+        in {{ state_attr('sensor.zuhause_gunstigster_preis_in_24_h', 'address') }}
 mode: single
 ```
 
@@ -210,6 +210,7 @@ Die Entitäts-IDs hängen vom gewählten Namen ab.
 - Die Daten werden stündlich aufbereitet, und Home Assistant sieht stündlich nach; GitHub startet geplante Läufe allerdings oft verspätet oder lässt einzelne aus. Aktueller als die Meldung des Betreibers kann ein Preis nie sein: Viele Ladenetze melden einen Tarif nur, wenn er sich ändert, und dynamische Preise liefert bisher kaum ein Netz.
 - Nicht alle Ladenetze melden schon an die Mobilithek, und nicht jede gemeldete Säule hat einen Preis. Qwello meldet derzeit weder statisch noch dynamisch Preise.
 - Nur Deutschland.
+- Die Daten sagen nicht, ob ein Ladepunkt einer Automarke vorbehalten ist. In Deutschland waren laut [ADAC](https://www.adac.de/news/tesla-supercharger-deutschland/) im Juli 2024 rund 1 % der Supercharger-Ladepunkte nur für Tesla freigegeben.
 - Gelesen wird DATEX II v3 als JSON. Das schreibt der Leitfaden der Mobilithek für AFIR-Angebote vor; alle abonnierten Angebote liefern es.
 - Öffnungszeiten zählen nur, wo der Betreiber sie meldet. Ohne Angabe gilt eine Station als rund um die Uhr offen.
 - Feiertage gelten je Bundesland. Feiertage einzelner Gemeinden (Mariä Himmelfahrt in Teilen Bayerns, Fronleichnam in Teilen Sachsens und Thüringens, Augsburger Friedensfest) zählen nicht. An einer Landesgrenze kann eine Station dem Nachbarland zugeordnet sein.
@@ -225,7 +226,7 @@ Für Forks oder eine eigene Datenquelle:
 4. Im GitHub-Repository unter *Settings → Secrets and variables → Actions* anlegen:
    - `MOBILITHEK_CERT_P12_BASE64` – Ausgabe von `base64 -w0 zertifikat.p12`
    - `MOBILITHEK_CERT_PASSWORD` – Passwort des Zertifikats
-   - `MOBILITHEK_SUBSCRIPTIONS` – JSON mit deinen Abo-IDs, z. B. `{"tesla": "1234…", "qwello_dyn": "5678…"}`. Schlüssel ist der `key` der Quelle, für dynamische Angebote mit Endung `_dyn`. Die Einträge überschreiben die Abo-IDs in `sources.json`, die nur mit dem Zertifikat dieses Projekts funktionieren.
+   - `MOBILITHEK_SUBSCRIPTIONS` – JSON mit deinen Abo-IDs, z. B. `{"enbw": "1234…", "qwello_dyn": "5678…"}`. Schlüssel ist der `key` der Quelle, für dynamische Angebote mit Endung `_dyn`. Die Einträge überschreiben die Abo-IDs in `sources.json`, die nur mit dem Zertifikat dieses Projekts funktionieren.
 5. Unter *Settings → Pages* als Quelle **GitHub Actions** wählen.
 6. Workflow **Daten sammeln** einmal manuell starten.
 
@@ -235,7 +236,7 @@ Lokal testen mit einer heruntergeladenen Angebotsdatei:
 
 ```bash
 cd collector
-python -m ladekrone_collector --sources sources.json --out ../public --input tesla=/pfad/zur/datei.json
+python -m ladekrone_collector --sources sources.json --out ../public --input enbw=/pfad/zur/datei.json
 ```
 
 ## Entwicklung
