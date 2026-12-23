@@ -664,9 +664,13 @@ export function annotateChanges(offers, byId, lat, lon, filters, nowMs, locals) 
   }
 }
 
+// Veraltete Preise zählen wie in findOffers nur, wenn es keinen aktuellen gibt.
 export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals) {
   let best = current;
   let start = nowMs;
+  const onlyStale = current === null || isStale(current.price, nowMs);
+  let old = current;
+  let oldStart = nowMs;
   const last = locals.length ? locals[locals.length - 1].t : nowMs;
   const dependent = nearby.filter(isTimeDependent);
   const changing = new Set(dependent.filter((s) => changesBetween(s, nowMs, last)));
@@ -674,13 +678,21 @@ export function cheapestAhead(nearby, current, lat, lon, filters, nowMs, locals)
     // Unveränderliche Preise einmal ansehen, danach nur noch die wechselnden
     for (const station of step === 0 ? dependent : changing) {
       const offer = safe(() => bestOffer(station, lat, lon, filters, local));
-      if (!offer || isStale(offer.price, nowMs)) continue;
+      if (!offer) continue;
+      if (isStale(offer.price, nowMs)) {
+        if (onlyStale && (old === null || offerRank(offer) < offerRank(old) - 1e-9)) {
+          old = offer;
+          oldStart = local.t;
+        }
+        continue;
+      }
       if (best === null || offerRank(offer) < offerRank(best) - 1e-9) {
         best = offer;
         start = local.t;
       }
     }
   }
+  if (best === current) [best, start] = [old, oldStart];
   if (best === null) return null;
   const station = nearby.find((s) => s.id === best.stationId);
   let end = null;
