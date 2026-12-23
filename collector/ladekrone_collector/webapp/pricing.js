@@ -400,6 +400,27 @@ function operatorMatches(station, operators) {
   return operators.some((op) => haystack.includes(op.toLowerCase()));
 }
 
+/** Wie _words: nur Buchstaben und Ziffern, mit Leerzeichen an den Rändern. */
+const words = (text) =>
+  ` ${(text.toLowerCase().replace(/ß/g, "ss").match(/[\p{L}\p{N}]+/gu) || []).join(" ")} `;
+
+/** Günstigster eigener Tarif, der an dieser Säule gilt (wie _own_price). */
+function ownPrice(station, group, filters, rank) {
+  let best = null;
+  const stationWords = words([station.o, station.b].filter(Boolean).join(" "));
+  for (const tariff of filters.ownTariffs) {
+    if (tariff.current !== "any" && group.c !== tariff.current) continue;
+    const names = tariff.networks.map(words);
+    if (names.length && !names.some((name) => name.trim() && stationWords.includes(name))) continue;
+    const price = {
+      kwh: tariff.kwh, updated: null, minuteFee: null, minuteFeeFrom: null, minuteFeeCap: null, sessionFee: null,
+      tariff: "own", tariffName: tariff.name,
+    };
+    if (best === null || rank(price) < rank(best)) best = price;
+  }
+  return best;
+}
+
 export function normalizeFilters(filters = {}) {
   return {
     minPowerKw: filters.minPowerKw || 0,
@@ -409,6 +430,7 @@ export function normalizeFilters(filters = {}) {
     tariff: filters.tariff || "adhoc",
     chargeKwh: Number(filters.chargeKwh) > 0 ? Number(filters.chargeKwh) : 0,
     consumption: Number(filters.consumption) > 0 ? Number(filters.consumption) : 0,
+    ownTariffs: filters.ownTariffs || [], // [{name, kwh, networks, current}]
   };
 }
 
@@ -441,6 +463,12 @@ export function bestOffer(station, lat, lon, filters, local) {
     const rank = (candidate) => rankOf(candidate, group, filters, distance);
     let price = prefer ? bestRate(station.x || [], group.x, local, state, prefer, rank) : null;
     if (price === null) price = bestRate(station.r || [], group.r, local, state, null, rank);
+    let adhoc = null;
+    const own = filters.ownTariffs.length ? ownPrice(station, group, filters, rank) : null;
+    if (own !== null && (price === null || rank(own) < rank(price))) {
+      adhoc = price !== null && price.tariff === "adHoc" ? price.kwh : null;
+      price = own;
+    }
     if (price === null) continue;
     const value = rank(price);
     if (
@@ -448,11 +476,11 @@ export function bestOffer(station, lat, lon, filters, local) {
       value < best.value ||
       (value === best.value && (group.kw || 0) > (best.group.kw || 0))
     ) {
-      best = { price, group, value };
+      best = { price, group, value, adhoc };
     }
   }
   if (best === null) return null;
-  const { price, group } = best;
+  const { price, group, adhoc } = best;
   const withCost = filters.chargeKwh > 0;
   const withDetour = withCost && filters.consumption > 0;
   const [previousPrice, priceSince] = lastChange(station, price);
@@ -474,6 +502,7 @@ export function bestOffer(station, lat, lon, filters, local) {
     totalCost: withCost ? chargeCost(price, filters.chargeKwh, group.kw) : null,
     detourKm: withDetour ? detourKm(distance) : null,
     detourCost: withDetour ? detourCost(price, distance, filters.consumption) : null,
+    adhocKwh: adhoc,
     previousPrice,
     priceSince,
     merged: 1,

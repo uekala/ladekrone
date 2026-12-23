@@ -11,10 +11,12 @@ import pytest
 from custom_components.ladekrone.pricing import (
     LOCAL_TZ,
     Filters,
+    OwnTariff,
     charge_cost,
     current_price,
     find_offers,
     merge_sites,
+    parse_own_tariffs,
     period_matches,
     tiles_for_radius,
     validity_matches,
@@ -450,3 +452,41 @@ def test_consumption_without_charge_changes_nothing() -> None:
     offers = find_offers(COST_STATIONS, *HOME, 5, Filters(consumption=18), _local(12))
     assert [o.station_id for o in offers] == ["start", "slow", "plain"]
     assert offers[0].detour_cost is None
+
+
+def test_parse_own_tariffs() -> None:
+    text = "Karte; 0,39 €; EnBW, Aral; DC\n\nAbo;0.45;alle\nKurz; 0,5"
+    assert parse_own_tariffs(text) == (
+        OwnTariff("Karte", 0.39, ("EnBW", "Aral"), "dc"),
+        OwnTariff("Abo", 0.45),
+        OwnTariff("Kurz", 0.5),
+    )
+    assert parse_own_tariffs(None) == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Karte", "; 0,39", "Karte; abc", "Karte; 39", "Karte; 0", "K; 0,3; A; XX", "a;1;b;ac;c"],
+)
+def test_parse_own_tariffs_rejects(line: str) -> None:
+    with pytest.raises(ValueError):
+        parse_own_tariffs(line)
+
+
+def test_own_tariff_applies_where_cheaper_or_without_price() -> None:
+    stations = [
+        {**_plain_station("a", 0.001, 150, [{"t": "kwh", "v": 0.59}]), "o": "EWE Go"},
+        {**_plain_station("b", 0.002, 150, [{"t": "kwh", "v": 0.35}]), "o": "EWE Go"},
+        {**_plain_station("c", 0.003, 150, []), "o": "EWE Go"},
+        # „EWE“ steckt in „Gewerbe“, ist dort aber kein eigenes Wort
+        {**_plain_station("d", 0.004, 150, [{"t": "kwh", "v": 0.70}]), "o": "Gewerbepark"},
+    ]
+    filters = Filters(own_tariffs=(OwnTariff("Karte", 0.40, ("ewe",)),))
+    offers = {o.station_id: o for o in find_offers(stations, *HOME, 5, filters, _local(12))}
+    assert (offers["a"].price.tariff, offers["a"].price.kwh) == ("own", 0.40)
+    assert offers["a"].as_dict()["adhoc_price"] == 0.59
+    assert offers["a"].as_dict()["tariff_name"] == "Karte"
+    assert offers["b"].price.tariff == "adHoc"
+    assert offers["c"].price.kwh == 0.40
+    assert "adhoc_price" not in offers["c"].as_dict()
+    assert offers["d"].price.tariff == "adHoc"

@@ -245,3 +245,26 @@ async def test_detour_needs_typical_charge(hass: HomeAssistant) -> None:
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["consumption"] == 18.5
+
+
+async def test_own_tariffs_are_checked(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, title="Ladekrone", data={"location": LOCATION})
+    entry.add_to_hass(hass)
+    base = {
+        "location": LOCATION,
+        "min_power": "0",
+        "current_type": "any",
+        "connector": "any",
+        "tariff": "adhoc",
+    }
+    with patch("custom_components.ladekrone.async_setup_entry", return_value=True):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {**base, "own_tariffs": "Karte ohne Preis"}
+        )
+        assert result["errors"] == {"own_tariffs": "own_tariffs_invalid"}
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {**base, "own_tariffs": "Karte; 0,39; EnBW"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["own_tariffs"] == "Karte; 0,39; EnBW"

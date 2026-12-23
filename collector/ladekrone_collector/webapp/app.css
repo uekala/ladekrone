@@ -191,3 +191,16 @@ h1{font:750 clamp(2rem,8.5vw,2.9rem)/1.05 "Bricolage",sans-serif;letter-spacing:
 .favorites-title + .favorites{margin-top:.5rem}
 body:not(.has-place) .favorites .chip{flex:1 1 45%;min-height:3.2rem;font-weight:700;border-color:var(--ink)}
 .has-place .favorites-title{display:none}
+.own{flex-basis:100%;font-size:.95rem}
+.own>summary{cursor:pointer;font-weight:700;padding:.5rem 0}
+.own>summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:.4rem}
+.own p{margin:.2rem 0 .6rem;color:var(--muted)}
+.own ul{list-style:none;margin:0 0 .6rem;padding:0}
+.own li{display:flex;align-items:center;justify-content:space-between;gap:.8rem;padding:.4rem 0;border-bottom:1px solid var(--line)}
+.own li small{display:block;color:var(--muted)}
+.own form{display:grid;gap:.6rem;max-width:24rem}
+.own form label{display:grid;gap:.2rem;font-size:.85rem;font-weight:700;color:var(--muted)}
+.own form input{font:inherit;font-size:1rem;font-weight:400;color:var(--ink);background:var(--paper);border:2px solid var(--line);border-radius:.8rem;padding:.55rem .8rem;min-height:2.75rem}
+.own form input:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.own #own-error{color:var(--ink);font-weight:700}
+.own form[hidden]{display:none}
