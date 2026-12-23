@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .datex import (
+    TAX_FIXED,
     RateUpdates,
     UnsupportedFormatError,
     diagnose,
@@ -28,6 +29,8 @@ from .history import update as update_history
 from .mobilithek import FetchError, FetchResult, build_ssl_context, fetch_subscription
 from .operators import build_operator_names, resolve_operator_ids
 from .places import build_places
+from .plausibility import check as check_prices
+from .plausibility import describe as describe_finding
 from .site import copy_assets, copy_webapp, render_index
 
 TILE_DEG = 0.25
@@ -37,6 +40,8 @@ DYNAMIC_ROUNDS = 300
 # Zeitbudget je dynamischem Feed. Ein Feed mit Einzelmeldungen (Tesla) hält oft
 # Hunderte Pakete bereit; ohne Budget dauerte allein dessen Nachholen 10 bis 20 Minuten.
 DYNAMIC_SECONDS = 180
+# GitHub zeigt höchstens zehn Warnungen je Schritt
+MAX_PRICE_WARNINGS = 5
 
 _LOGGER = logging.getLogger("ladekrone")
 
@@ -174,11 +179,17 @@ def _fetch_updates(
     cache: Path,
     local_inputs: dict[str, str],
 ) -> tuple[RateUpdates | None, Any, FetchResult | None]:
-    """Holt die dynamischen Preise eines Betreibers, falls abonniert."""
+    """Holt die dynamischen Preise eines Betreibers, falls eingetragen und abonniert.
+
+    Ohne ``dynamic`` in sources.json bleibt der Feed aus, auch wenn im Secret noch
+    eine Abo-ID steht.
+    """
     key = f"{source['key']}_dyn"
     fetched: FetchResult | None = None
     if key in local_inputs:
         raw = Path(local_inputs[key]).read_bytes()
+    elif not _has_dynamic_offer(source):
+        return None, None, None
     else:
         sub = subscription_id(source, subscriptions, dynamic=True)
         if not sub or context is None:
@@ -282,6 +293,31 @@ def _github_report(summary: dict[str, Any], diagnostics: dict[str, dict[str, Any
         handle.write("\n".join(lines) + "\n")
 
 
+def _report_prices(findings: list[dict[str, Any]]) -> None:
+    """Meldet neue Preisbefunde als Warnung und alle in der Zusammenfassung."""
+    new = [describe_finding(finding) for finding in findings if finding["new"]]
+    for text in new:
+        _LOGGER.warning("Preisprüfung: %s", text)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for text in new[:MAX_PRICE_WARNINGS]:
+            print(f"::warning title=Auffälliger Preis::{_escape_annotation(text)}")
+        if (rest := len(new) - MAX_PRICE_WARNINGS) > 0:
+            print(f"::warning title=Auffällige Preise::{rest} weitere in der Zusammenfassung")
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = ["", "## Preisprüfung", ""]
+    if findings:
+        lines += ["| Seit | Auffällig |", "| --- | --- |"]
+        for finding in findings:
+            text = " ".join(describe_finding(finding).split()).replace("|", "\\|")
+            lines.append(f"| {finding['since']}{' (neu)' if finding['new'] else ''} | {text} |")
+    else:
+        lines.append("Keine auffälligen Preise.")
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
 def run(args: argparse.Namespace) -> int:
     sources = load_sources(Path(args.sources))
     subscriptions: dict[str, str] = {}
@@ -369,7 +405,7 @@ def run(args: argparse.Namespace) -> int:
             dynamic = {"status": "error", "error": str(err)}
             _LOGGER.warning("%s: dynamische Preise nicht verfügbar: %s", key, err)
 
-        records = parse_document(document, key, updates)
+        records = parse_document(document, key, updates, source.get("max_gross"))
         diagnostics[key] = {
             "name": source["name"],
             "status": "ok",
@@ -378,6 +414,13 @@ def run(args: argparse.Namespace) -> int:
         }
         if dynamic is not None:
             diagnostics[key]["dynamic"] = dynamic
+        if tax_fixed := sum(1 for record, _evse in records if record.get(TAX_FIXED)):
+            diagnostics[key]["tax_fixed"] = tax_fixed
+            _LOGGER.warning(
+                "%s: %d Stationen melden Bruttopreise als netto, Steuer nicht noch einmal addiert",
+                key,
+                tax_fixed,
+            )
         holidays = sum(1 for record, _evse in records if uses_special_days(record.get("r", [])))
         _LOGGER.info("%s: %d Stationen gelesen, %d mit Feiertagsregel", key, len(records), holidays)
         limited = sum(1 for record, _evse in records if record.get("oh"))
@@ -410,6 +453,8 @@ def run(args: argparse.Namespace) -> int:
         len(history["stations"]),
         changed,
     )
+    findings = check_prices(history, stations, datetime.fromisoformat(generated).date())
+    _report_prices(findings)
     meta = write_output(
         Path(args.out),
         stations,
@@ -417,7 +462,7 @@ def run(args: argparse.Namespace) -> int:
         stats,
         generated,
         diagnostics,
-        {"summary": summary, "operator_ids": operator_ids},
+        {"summary": summary, "operator_ids": operator_ids, "price_checks": findings},
     )
     # Im Cache für den nächsten Lauf, veröffentlicht als Rückfall bei leerem Cache.
     save_state(history, history_path, Path(args.out) / f"v{FORMAT_VERSION}" / "history.json")
