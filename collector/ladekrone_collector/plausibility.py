@@ -5,7 +5,9 @@ Verglichen werden die regulären Ad-hoc-Preise je Quelle, Ladenetz und Stromart:
 - ``jump``: Der mittlere Preis eines Netzes springt von einem Lauf zum nächsten stark.
   Passt der Sprung zur Mehrwertsteuer, steht ``tax`` dabei.
 - ``double_tax``: Das Netz ist deutlich teurer als üblich, und seine Preise werden erst
-  ohne 19 % glatt. So sah Aral pulse aus (Issue 25).
+  ohne 19 % glatt, auf einen halben Cent. So sah Aral pulse aus (Issue 25). Ein glatter
+  Nettopreis auf ganze Cent zählt nicht, denn viele Quellen runden so. Doppelte Steuer
+  auf einen ganzen Centbetrag fällt deshalb nur beim Wechsel auf, als ``jump``.
 - ``outlier``: Einzelne Stationen liegen weit neben dem mittleren Preis ihres Netzes.
 - ``range``: Preise, die es so kaum gibt, etwa Cent statt Euro.
 
@@ -55,9 +57,18 @@ def _prices(record: dict) -> Iterator[tuple[str, float]]:
 
 
 def _round_only_without_tax(price: float) -> bool:
-    """Wird der Preis erst ohne Mehrwertsteuer glatt (auf halbe Cent)?"""
+    """Wird der Preis erst ohne Mehrwertsteuer glatt, und zwar auf einen halben Cent?
+
+    Ganze Cent zählen nicht: Viele Quellen melden den Nettopreis auf Cent gerundet. Aus
+    0,76 € brutto werden so 0,64 € netto und 0,7616 €, ganz ohne doppelte Steuer.
+    """
     net = price / VAT
-    return abs(price - round(price, 2)) > 0.0015 and abs(net - round(net * 200) / 200) < 0.0002
+    half_cents = round(net * 200)
+    return (
+        half_cents % 2 == 1
+        and abs(price - round(price, 2)) > 0.0015
+        and abs(net - half_cents / 200) < 0.0002
+    )
 
 
 def _entry(kind: str, network: Network, stations: int, **details: Any) -> dict[str, Any]:

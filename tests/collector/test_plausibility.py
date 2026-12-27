@@ -61,6 +61,12 @@ def test_aral_case_is_found_and_warns_once() -> None:
     assert again["since"] == "2026-12-23"
 
 
+@pytest.mark.parametrize("price", [0.7616, 0.7854, 0.833, 0.8925])
+def test_net_price_rounded_to_cents_is_quiet(price: float) -> None:
+    # Netto 0,64, 0,66, 0,70 und 0,75 €: von der Quelle gerundet, nicht doppelt besteuert
+    assert check(empty_state(), _market() + _network("Gerundet", [price] * 20), TODAY) == []
+
+
 @pytest.mark.parametrize("price", [0.79, 0.89, 0.8412])
 def test_expensive_but_plausible_network_is_quiet(price: float) -> None:
     assert check(empty_state(), _market() + _network("Teuer", [price] * 20), TODAY) == []
