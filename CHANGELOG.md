@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- **Preisprüfung ohne Fehlalarm bei gerundeten Nettopreisen.** Viele Quellen melden den Nettopreis auf ganze Cent gerundet. Aus 0,76 € werden so 0,64 € netto und zurückgerechnet 0,7616 €. Die Prüfung hielt das für doppelte Mehrwertsteuer und meldete Ladenetze, deren Preise stimmen, etwa Allego und Mainova. Jetzt zählen nur noch Nettopreise auf einen halben Cent wie bei Aral pulse. Tritt doppelte Steuer auf einen ganzen Centbetrag neu auf, meldet sie weiter der Preissprung. An den Preisen ändert sich nichts.
+
 ## 0.10.3
 
 - **Weniger Anfragen an den Datenserver.** Home Assistant fragt stündlich zuerst `meta.json` an. Ist sie unverändert, gibt es keinen neuen Datenstand, und Ladekrone lädt die Kacheln im Umkreis nicht noch einmal an, sondern behält die vorhandenen. Fehlt eine Kachel oder ihre Kennung (ETag), läuft der Abruf wie bisher. Kommt ein neuer Datenstand, werden alle Kacheln wie bisher neu geladen. An den Preisen und Sensoren ändert sich nichts.
