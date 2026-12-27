@@ -361,6 +361,7 @@ class LadekroneCoordinator(DataUpdateCoordinator[LadekroneData]):
     async def _async_fetch(self, lat: float, lon: float) -> None:
         settings = self.settings
         meta, meta_etag = await self._async_get_json(f"{settings.data_url}/meta.json", "meta")
+        meta_unchanged = meta is None
         if meta is None:
             if self._meta is None:
                 raise ValueError("meta.json nicht verfügbar")
@@ -369,6 +370,16 @@ class LadekroneCoordinator(DataUpdateCoordinator[LadekroneData]):
             raise ValueError(f"Datenformat v{meta.get('v')} wird nicht unterstützt")
 
         wanted = self._wanted_tiles(lat, lon, meta)
+        # Der Sammler veröffentlicht meta.json und die Kacheln zusammen: Ist meta.json
+        # unverändert (304), gibt es keinen neuen Stand. Dann genügt der Speicher, sofern
+        # zu jeder gebrauchten Kachel Inhalt und ETag vorliegen. Eine Kachel ohne ETag
+        # (z. B. eine fehlende, die als leer geladen wurde) gilt als Lücke und wird geholt.
+        if meta_unchanged and all(key in self._tiles and key in self._etags for key in wanted):
+            self._tiles = {key: self._tiles[key] for key in wanted}
+            self._etags = {
+                key: etag for key, etag in self._etags.items() if key == "meta" or key in wanted
+            }
+            return
         results = await asyncio.gather(
             *(self._async_get_json(f"{settings.data_url}/tiles/{key}.json", key) for key in wanted)
         )

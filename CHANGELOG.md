@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.10.3
+
+- **Weniger Anfragen an den Datenserver.** Home Assistant fragt stündlich zuerst `meta.json` an. Ist sie unverändert, gibt es keinen neuen Datenstand, und Ladekrone lädt die Kacheln im Umkreis nicht noch einmal an, sondern behält die vorhandenen. Fehlt eine Kachel oder ihre Kennung (ETag), läuft der Abruf wie bisher. Kommt ein neuer Datenstand, werden alle Kacheln wie bisher neu geladen. An den Preisen und Sensoren ändert sich nichts.
+
 ## 0.10.2
 
 - **Weniger Wiederholungen im Protokoll bei Störung der Datenquelle.** Ist die Datenquelle nicht erreichbar, schrieb Ladekrone alle 5 Minuten dieselbe Warnung, obwohl die zuletzt geladenen Preise weiter galten. Jetzt steht die Warnung einmal je Störung im Protokoll, und eine Meldung zeigt, wann der Abruf wieder klappt. Die Abrufversuche, die Sensoren und die Diagnosedaten bleiben unverändert.

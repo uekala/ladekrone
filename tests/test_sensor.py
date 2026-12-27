@@ -203,6 +203,86 @@ async def test_source_outage_is_logged_once_and_recovery_is_noted(
     assert [r.levelno for r in failed] == [logging.WARNING, logging.WARNING]
 
 
+def _mock_etag_data(aioclient_mock: AiohttpClientMocker, published_data, served: dict) -> None:
+    """Meta und Kacheln mit ETag; passt If-None-Match, antwortet der Server mit 304."""
+    _meta, tiles = published_data
+
+    def _respond(payload, etag):
+        async def _handler(method, url, data):
+            current = etag()
+            sent = aioclient_mock.mock_calls[-1][3] or {}
+            if sent.get("If-None-Match") == current:
+                return AiohttpClientMockResponse(method, url, status=304)
+            return AiohttpClientMockResponse(method, url, json=payload(), headers={"ETag": current})
+
+        return _handler
+
+    aioclient_mock.get(
+        f"{DATA_URL}/meta.json",
+        side_effect=_respond(lambda: served["meta"], lambda: served["meta_etag"]),
+    )
+    for key, tile in tiles.items():
+        aioclient_mock.get(
+            f"{DATA_URL}/tiles/{key}.json",
+            side_effect=_respond(lambda tile=tile: tile, lambda key=key: f'"{key}-1"'),
+        )
+
+
+def _tile_requests(aioclient_mock: AiohttpClientMocker) -> int:
+    return sum("/tiles/" in str(call[1]) for call in aioclient_mock.mock_calls)
+
+
+async def test_unchanged_meta_skips_tile_requests(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    published_data,
+) -> None:
+    """Ist meta.json unverändert (304), fragt der stündliche Abruf die Kacheln nicht erneut an."""
+    freezer.move_to(datetime(2026, 10, 27, 11, 0, tzinfo=UTC))
+    meta, _tiles = published_data
+    served = {"meta": meta, "meta_etag": '"meta-1"'}
+    _mock_etag_data(aioclient_mock, published_data, served)
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    first_load = _tile_requests(aioclient_mock)
+    assert first_load > 0
+    stamp = "sensor.ladekrone_data_timestamp"
+    price = "sensor.ladekrone_cheapest_price"
+
+    async def _next_hour() -> None:
+        freezer.tick(timedelta(hours=1, minutes=1))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # meta.json unverändert, alle Kacheln mit Inhalt und ETag im Speicher: keine Kachel-Anfrage
+    await _next_hour()
+    assert _tile_requests(aioclient_mock) == first_load
+    assert coordinator.diagnostics()["last_fetch"] == "2026-10-27T12:01:00+00:00"
+    assert coordinator.diagnostics()["tiles_missing"] == 0
+    assert hass.states.get(stamp).state == "2026-10-27T03:00:00+00:00"
+    assert float(hass.states.get(price).state) == 0.49
+
+    # Eine Lücke (hier: ein ETag fehlt): der bisherige Abruf aller gebrauchten Kacheln
+    coordinator._etags.pop(next(iter(coordinator._tiles)))
+    await _next_hour()
+    assert _tile_requests(aioclient_mock) == 2 * first_load
+    assert float(hass.states.get(price).state) == 0.49
+
+    # Danach ist der Speicher wieder vollständig: wieder keine Kachel-Anfrage
+    await _next_hour()
+    assert _tile_requests(aioclient_mock) == 2 * first_load
+
+    # Neuer Datenstand (meta.json geändert): alle Kacheln werden angefragt wie bisher
+    served["meta"] = {**meta, "generated": "2026-10-27T13:00:00+00:00"}
+    served["meta_etag"] = '"meta-2"'
+    await _next_hour()
+    assert _tile_requests(aioclient_mock) == 3 * first_load
+    assert hass.states.get(stamp).state == "2026-10-27T13:00:00+00:00"
+
+
 async def test_failed_tile_does_not_freeze_old_data(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
