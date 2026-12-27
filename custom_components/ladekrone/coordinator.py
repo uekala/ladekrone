@@ -261,12 +261,18 @@ class LadekroneCoordinator(DataUpdateCoordinator[LadekroneData]):
             try:
                 await self._async_fetch(lat, lon)
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                first_failure = self.last_fetch_error is None
                 self.last_fetch_error = f"{type(err).__name__}: {err}"
                 if self._meta is None:
                     raise UpdateFailed(f"Ladepreise nicht abrufbar: {err}") from err
-                _LOGGER.warning("Abruf fehlgeschlagen, nutze vorhandene Daten: %s", err)
+                # Eine Störung kann Stunden dauern und der Abruf wird alle paar Minuten
+                # wiederholt: Die Warnung kommt nur beim ersten Fehlschlag, nicht bei jedem.
+                log = _LOGGER.warning if first_failure else _LOGGER.debug
+                log("Abruf fehlgeschlagen, nutze vorhandene Daten: %s", err)
             else:
                 self._last_fetch = now
+                if self.last_fetch_error is not None:
+                    _LOGGER.info("Ladepreise sind wieder abrufbar")
                 self.last_fetch_error = None
         else:
             try:

@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.10.2
+
+- **Weniger Wiederholungen im Protokoll bei Störung der Datenquelle.** Ist die Datenquelle nicht erreichbar, schrieb Ladekrone alle 5 Minuten dieselbe Warnung, obwohl die zuletzt geladenen Preise weiter galten. Jetzt steht die Warnung einmal je Störung im Protokoll, und eine Meldung zeigt, wann der Abruf wieder klappt. Die Abrufversuche, die Sensoren und die Diagnosedaten bleiben unverändert.
+
 ## 0.10.1
 
 - **Vorschau auch bei alten Preisen richtig.** Hatte im Umkreis kein Betreiber seinen Preis in den letzten 30 Tagen neu gemeldet, fehlten günstigere Zeiten in der Vorschau: „Günstigster Preis in 24 h“ zeigte den Preis von jetzt, und „Jetzt günstig“ blieb an, obwohl es nachts billiger wird. Jetzt zählen veraltete Preise auch in der Vorschau, aber wie beim günstigsten Preis nur, wenn es keinen aktuellen gibt. „Später günstiger“ nennt dann in Karte und Web-App das Datum der letzten Meldung („Preis vom 06.11.2026“).

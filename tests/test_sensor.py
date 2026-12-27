@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -154,6 +155,52 @@ async def test_keeps_old_data_when_refetch_fails(
     state = hass.states.get("sensor.ladekrone_cheapest_price")
     assert state.state != "unavailable"
     assert float(state.state) == 0.49
+
+
+async def test_source_outage_is_logged_once_and_recovery_is_noted(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    published_data,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fällt die Quelle aus, steht die Warnung einmal im Log, nicht alle 5 Minuten."""
+    caplog.set_level(logging.INFO, logger="custom_components.ladekrone.coordinator")
+    freezer.move_to(datetime(2026, 10, 27, 11, 0, tzinfo=UTC))
+    _mock_data(aioclient_mock, published_data)
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{DATA_URL}/meta.json", status=503)
+    for _ in range(4):  # erster Versuch nach einer Stunde, dann alle 5 Minuten
+        freezer.tick(timedelta(hours=1, minutes=1) if _ == 0 else timedelta(minutes=5))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    failed = [r for r in caplog.records if "Abruf fehlgeschlagen" in r.getMessage()]
+    assert aioclient_mock.call_count == 4  # jeder Versuch wurde gemacht
+    assert [r.levelno for r in failed] == [logging.WARNING]
+    assert float(hass.states.get("sensor.ladekrone_cheapest_price").state) == 0.49
+
+    aioclient_mock.clear_requests()
+    _mock_data(aioclient_mock, published_data)
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert sum("wieder abrufbar" in r.getMessage() for r in caplog.records) == 1
+
+    # Ein neuer Ausfall meldet sich wieder mit einer Warnung.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{DATA_URL}/meta.json", status=503)
+    freezer.tick(timedelta(hours=1, minutes=1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    failed = [r for r in caplog.records if "Abruf fehlgeschlagen" in r.getMessage()]
+    assert [r.levelno for r in failed] == [logging.WARNING, logging.WARNING]
 
 
 async def test_failed_tile_does_not_freeze_old_data(
